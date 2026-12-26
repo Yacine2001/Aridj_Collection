@@ -73,6 +73,9 @@ export const WILAYAS: Wilaya[] = [
   { code: 69, fr: 'El Abiodh Sidi Cheikh', ar: 'الأبيض سيدي الشيخ' },
 ];
 
+/** Exact public Instagram URL (used by every Instagram anchor). */
+export const INSTAGRAM_URL = 'https://www.instagram.com/aridjcolletionplus/';
+
 export function wilayaName(code: number, lang: 'fr' | 'ar'): string {
   const w = WILAYAS.find((x) => x.code === code);
   if (!w) return `${code}`;
@@ -246,7 +249,7 @@ export const SEED_SETTINGS: Settings = {
   taglineFr: 'Hijabs & Abayas pour Femmes 🌸 — L\u2019élégance que vous choisissez, le confort que vous méritez',
   taglineAr: 'أناقة تختاريها وراحة تستحقيها',
   whatsapp: '213550123456',
-  instagram: 'https://www.instagram.com/aridjcolletionplus/',
+  instagram: INSTAGRAM_URL,
 };
 
 function daysAgo(n: number, hour = 11, minute = 30): string {
