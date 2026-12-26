@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { View } from '../types';
 import { useStore } from '../store';
 import { tr } from '../i18n';
-import { finalPrice } from '../data';
+import { INSTAGRAM_URL, finalPrice } from '../data';
 import {
   BagIcon, CheckIcon, GearIcon, GridIcon, HeartIcon, InstagramIcon, MenuIcon,
   Price, SearchIcon, SparkleIcon, WhatsAppIcon, XIcon,
@@ -118,7 +118,7 @@ export function Chrome({ view, navigate, openProduct, onSelectCategory, children
                 <span className="drawer-icon"><BagIcon size={21} /></span><span className="grow">{tr(lang, 'cart')}</span>
                 {cartCount > 0 && <span className="count-badge" dir="ltr" style={{ position: 'static', background: 'var(--espresso)', color: '#F7EFE2', borderRadius: 999, padding: '1px 8px', fontSize: 11, fontWeight: 700 }}>{cartCount}</span>}
               </button>
-              <a className="drawer-link" href={settings.instagram} target="_blank" rel="noreferrer">
+              <a className="drawer-link instagram-link" href={INSTAGRAM_URL} target="_blank" rel="noopener noreferrer">
                 <span className="drawer-icon"><InstagramIcon size={21} /></span><span className="grow">Instagram — aridjcolletionplus</span>
               </a>
               <button className="drawer-link" onClick={() => { setDrawerOpen(false); navigate({ type: 'admin' }); }}>
@@ -268,7 +268,7 @@ function Footer({ navigate, onSelectCategory }: { navigate: (v: View) => void; o
         </div>
         <div>
           <h4>{lang === 'ar' ? 'تواصلي معنا' : 'Contact'}</h4>
-          <a href={settings.instagram} target="_blank" rel="noreferrer">
+          <a className="instagram-link" href={INSTAGRAM_URL} target="_blank" rel="noopener noreferrer">
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}><InstagramIcon size={16} /> @aridjcolletionplus</span>
           </a>
           {settings.whatsapp && (

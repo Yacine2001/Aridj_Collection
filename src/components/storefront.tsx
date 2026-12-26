@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { Product } from '../types';
 import { useStore } from '../store';
 import { tr } from '../i18n';
-import { PALETTE, finalPrice, paletteOf } from '../data';
+import { INSTAGRAM_URL, PALETTE, finalPrice, paletteOf } from '../data';
 import {
   BagIcon, CheckIcon, ChevronLeft, ChevronRight, DiscountBadge, ExchangeIcon, EyeIcon,
   HeartIcon, InstagramIcon, PackageIcon, Price, SparkleIcon, Stars, TruckIcon,
@@ -281,7 +281,7 @@ export function HomePage({
   onCategoryChange: (id: string) => void;
   onOpenProduct: (id: string, colorId?: string) => void;
 }) {
-  const { lang, products, categories, settings } = useStore();
+  const { lang, products, categories } = useStore();
   const [activeColor, setActiveColor] = useState<string | null>(null);
 
   const shopNow = (categoryId: string) => {
@@ -369,7 +369,7 @@ export function HomePage({
         <p style={{ color: 'var(--muted)', margin: '8px 0 16px', fontSize: 14 }}>
           {lang === 'ar' ? 'آخر الموديلات والعروض الحصرية كل يوم 🌸' : 'Nos nouveautés et offres exclusives chaque jour 🌸'}
         </p>
-        <a className="btn btn-gold" href={settings.instagram} target="_blank" rel="noreferrer">
+        <a className="btn btn-gold instagram-link" href={INSTAGRAM_URL} target="_blank" rel="noopener noreferrer">
           <InstagramIcon size={18} /> <span dir="ltr">@aridjcolletionplus</span>
         </a>
       </section>
