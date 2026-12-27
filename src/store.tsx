@@ -71,6 +71,11 @@ interface Store {
   resetDemo: () => void;
   toast: string | null;
   showToast: (msg: string) => void;
+  apiMode: boolean;
+  adminLogin: (password: string) => Promise<boolean>;
+  fetchAdminOrders: (from: Date, to: Date) => Promise<Order[]>;
+  exportConfirmedCsv: (range: { from: Date; to: Date }) => Promise<number>;
+  apiUpload: (file: File) => Promise<string | null>;
 }
 
 const Ctx = createContext<Store | null>(null);
@@ -79,6 +84,35 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<Persisted>(() => loadState());
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
+  const [apiMode, setApiMode] = useState(false);
+
+  // Bootstrap from the Cloudflare Worker API (D1). Falls back silently to the
+  // seeded localStorage demo mode when no Worker is reachable (plain `npm run dev`).
+  useEffect(() => {
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(() => ctrl.abort(), 5000);
+    fetch('/api/public/bootstrap', { signal: ctrl.signal, headers: { Accept: 'application/json' } })
+      .then(async (r) => {
+        if (!r.ok) throw new Error('no api');
+        return r.json();
+      })
+      .then((data: any) => {
+        window.clearTimeout(timer);
+        setApiMode(true);
+        setState((s) => ({
+          ...s,
+          products: Array.isArray(data.products) && data.products.length ? data.products : s.products,
+          categories: Array.isArray(data.categories) && data.categories.length ? data.categories : s.categories,
+          banners: Array.isArray(data.banners) && data.banners.length ? data.banners : s.banners,
+          reviews: Array.isArray(data.reviews) ? data.reviews : s.reviews,
+          settings: data.settings ? { ...s.settings, ...data.settings } : s.settings,
+        }));
+      })
+      .catch(() => {
+        window.clearTimeout(timer); // offline/demo mode — catalogue stays local
+      });
+    return () => { ctrl.abort(); window.clearTimeout(timer); };
+  }, []);
 
   useEffect(() => {
     try {
@@ -104,24 +138,86 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const value = useMemo<Store>(() => {
     const { products, categories, banners, orders, reviews, settings, cart, favorites, lang } = state;
+    const syncErr = () =>
+      showToast(lang === 'ar' ? 'خطأ في المزامنة مع الخادم' : 'Erreur de synchronisation avec le serveur');
+    const apiFetch = (path: string, init: RequestInit = {}) => {
+      const token = sessionStorage.getItem('aridj-admin-token');
+      return fetch(path, {
+        ...init,
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...((init.headers as Record<string, string>) || {}),
+        },
+      });
+    };
+    const fire = (p: Promise<unknown>) => {
+      if (!apiMode) return;
+      (p as Promise<Response>)
+        .then((r) => { if (r && typeof r.ok === 'boolean' && !r.ok) throw new Error('api'); })
+        .catch(syncErr);
+    };
     return {
       lang,
       setLang: (l) => patch({ lang: l }),
       products,
       setProducts: (p) => patch({ products: p }),
-      upsertProduct: (prod) =>
-        patch({ products: products.some((x) => x.id === prod.id) ? products.map((x) => (x.id === prod.id ? prod : x)) : [prod, ...products] }),
-      deleteProduct: (id) => patch({ products: products.filter((x) => x.id !== id), favorites: favorites.filter((f) => f !== id) }),
+      upsertProduct: (prod) => {
+        const exists = products.some((x) => x.id === prod.id);
+        patch({ products: exists ? products.map((x) => (x.id === prod.id ? prod : x)) : [prod, ...products] });
+        fire(apiFetch(exists ? `/api/admin/products/${prod.id}` : '/api/admin/products', { method: exists ? 'PUT' : 'POST', body: JSON.stringify(prod) }));
+      },
+      deleteProduct: (id) => {
+        patch({ products: products.filter((x) => x.id !== id), favorites: favorites.filter((f) => f !== id) });
+        fire(apiFetch(`/api/admin/products/${id}`, { method: 'DELETE' }));
+      },
       categories,
-      setCategories: (c) => patch({ categories: c }),
+      setCategories: (c) => {
+        const added = c.filter((x) => !categories.some((o) => o.id === x.id));
+        const removed = categories.filter((x) => !c.some((o) => o.id === x.id));
+        const changed = c.filter((x) => {
+          const o = categories.find((y) => y.id === x.id);
+          return o && (o.nameFr !== x.nameFr || o.nameAr !== x.nameAr || o.image !== x.image);
+        });
+        patch({ categories: c });
+        if (apiMode) {
+          added.forEach((x) => fire(apiFetch('/api/admin/categories', { method: 'POST', body: JSON.stringify(x) })));
+          changed.forEach((x) => fire(apiFetch(`/api/admin/categories/${x.id}`, { method: 'PUT', body: JSON.stringify(x) })));
+          removed.forEach((x) => fire(apiFetch(`/api/admin/categories/${x.id}`, { method: 'DELETE' })));
+          fire(apiFetch('/api/admin/categories/reorder', { method: 'POST', body: JSON.stringify({ ids: c.map((x) => x.id) }) }));
+        }
+      },
       banners,
-      setBanners: (b) => patch({ banners: b }),
+      setBanners: (b) => {
+        const added = b.filter((x) => !banners.some((o) => o.id === x.id));
+        const removed = banners.filter((x) => !b.some((o) => o.id === x.id));
+        const changed = b.filter((x) => {
+          const o = banners.find((y) => y.id === x.id);
+          return o && JSON.stringify(o) !== JSON.stringify(x);
+        });
+        patch({ banners: b });
+        if (apiMode) {
+          added.forEach((x) => fire(apiFetch('/api/admin/banners', { method: 'POST', body: JSON.stringify(x) })));
+          changed.forEach((x) => fire(apiFetch(`/api/admin/banners/${x.id}`, { method: 'PUT', body: JSON.stringify(x) })));
+          removed.forEach((x) => fire(apiFetch(`/api/admin/banners/${x.id}`, { method: 'DELETE' })));
+          fire(apiFetch('/api/admin/banners/reorder', { method: 'POST', body: JSON.stringify({ ids: b.map((x) => x.id) }) }));
+        }
+      },
       orders,
       setOrders: (o) => patch({ orders: o }),
-      setOrderStatus: (id, s) => patch({ orders: orders.map((o) => (o.id === id ? { ...o, status: s } : o)) }),
-      deleteOrder: (id) => patch({ orders: orders.filter((o) => o.id !== id) }),
+      setOrderStatus: (id, s) => {
+        patch({ orders: orders.map((o) => (o.id === id ? { ...o, status: s } : o)) });
+        fire(apiFetch(`/api/admin/orders/${id}`, { method: 'PATCH', body: JSON.stringify({ status: s }) }));
+      },
+      deleteOrder: (id) => {
+        patch({ orders: orders.filter((o) => o.id !== id) });
+        fire(apiFetch(`/api/admin/orders/${id}`, { method: 'DELETE' }));
+      },
       reviews,
-      addReview: (r) => patch({ reviews: [r, ...reviews] }),
+      addReview: (r) => {
+        patch({ reviews: [r, ...reviews] });
+        fire(apiFetch('/api/reviews', { method: 'POST', body: JSON.stringify({ productId: r.productId, name: r.name, rating: r.rating, comment: r.comment }) }));
+      },
       cart,
       addToCart: (productId, colorId, size, qty = 1) => {
         const key = `${productId}|${colorId}|${size}`;
@@ -139,12 +235,69 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       toggleFavorite: (id) =>
         patch({ favorites: favorites.includes(id) ? favorites.filter((f) => f !== id) : [...favorites, id] }),
       settings,
-      setSettings: (s) => patch({ settings: s }),
+      setSettings: (s) => {
+        patch({ settings: s });
+        fire(apiFetch('/api/admin/settings', { method: 'PUT', body: JSON.stringify(s) }));
+      },
       resetDemo: () => setState(seedState()),
       toast,
       showToast,
+      apiMode,
+      adminLogin: async (password: string) => {
+        if (!apiMode) return password === '2026';
+        try {
+          const res = await fetch('/api/admin/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ password }),
+          });
+          if (!res.ok) return false;
+          const data = await res.json();
+          if (data.token) sessionStorage.setItem('aridj-admin-token', data.token);
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      fetchAdminOrders: async (from: Date, to: Date) => {
+        const res = await apiFetch(`/api/admin/orders?from=${from.toISOString()}&to=${to.toISOString()}`);
+        if (!res.ok) throw new Error('fetch orders failed');
+        const data = await res.json();
+        return (data.orders || []) as Order[];
+      },
+      exportConfirmedCsv: async (range: { from: Date; to: Date }) => {
+        const res = await apiFetch(`/api/admin/orders/export.csv?from=${range.from.toISOString()}&to=${range.to.toISOString()}`);
+        if (!res.ok) throw new Error('export failed');
+        const text = await res.text();
+        const blob = new Blob([text], { type: 'text/csv;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'aridj-commandes-confirmees.csv';
+        a.click();
+        URL.revokeObjectURL(url);
+        return Math.max(0, text.trim().split('\n').length - 1);
+      },
+      apiUpload: async (file: File) => {
+        if (!apiMode) return null;
+        try {
+          const fd = new FormData();
+          fd.append('file', file);
+          const token = sessionStorage.getItem('aridj-admin-token');
+          const res = await fetch('/api/admin/upload', {
+            method: 'POST',
+            headers: token ? { Authorization: `Bearer ${token}` } : {},
+            body: fd,
+          });
+          if (!res.ok) return null;
+          const data = await res.json();
+          return (data.url as string) || null;
+        } catch {
+          return null;
+        }
+      },
     };
-  }, [state, toast, patch, showToast]);
+  }, [state, toast, patch, showToast, apiMode]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
