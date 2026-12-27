@@ -7,6 +7,8 @@
  * when the secret is not set — always set the secret in production.
  */
 
+import { createEcotrackClient, CourierApiError, type EcotrackClient } from '../src/server/couriers/ecotrack';
+
 interface D1Prepared {
   bind(...values: unknown[]): D1Prepared;
   all<T = Record<string, unknown>>(): Promise<{ results: T[] }>;
@@ -29,6 +31,8 @@ interface Env {
   MEDIA: R2BucketLike;
   ASSETS?: { fetch(request: Request): Promise<Response> };
   ADMIN_PASSWORD?: string;
+  PACKERS_API_TOKEN?: string;
+  PACKERS_BASE_URL?: string;
   ENVIRONMENT?: string;
 }
 
@@ -225,6 +229,11 @@ function orderRow(r: Row) {
     total: Number(r.total_dzd || 0),
     status: r.status,
     date: toIsoDate(r.created_at),
+    trackingCode: r.tracking_code || null,
+    courierProvider: r.courier_provider || null,
+    courierStatus: r.courier_status || null,
+    dispatchedAt: r.dispatched_at ? toIsoDate(r.dispatched_at) : null,
+    labelUrl: r.label_url || null,
   };
 }
 
@@ -377,6 +386,62 @@ async function saveSettings(env: Env, body: any) {
   return assembleSettings(env);
 }
 
+/* ---------------- Packers DZ (Ecotrack) helpers ----------------
+   Token resolution: Worker secret PACKERS_API_TOKEN first, then the
+   courier_settings.api_key row (provider = 'packers') in D1.              */
+async function courierSettingsRow(env: Env): Promise<Row | null> {
+  const byProvider = await env.DB.prepare(
+    "SELECT * FROM courier_settings WHERE provider = 'packers' ORDER BY id LIMIT 1",
+  ).first<Row>();
+  if (byProvider) return byProvider;
+  return env.DB.prepare('SELECT * FROM courier_settings ORDER BY id LIMIT 1').first<Row>();
+}
+
+async function resolvePackersToken(env: Env): Promise<{ token: string | null; source: 'env' | 'db' | 'none' }> {
+  if (env.PACKERS_API_TOKEN && env.PACKERS_API_TOKEN.trim()) return { token: env.PACKERS_API_TOKEN.trim(), source: 'env' };
+  const row = await courierSettingsRow(env);
+  const dbToken = row?.api_key ? String(row.api_key).trim() : '';
+  return dbToken ? { token: dbToken, source: 'db' } : { token: null, source: 'none' };
+}
+
+const NO_TOKEN_MSG =
+  'Aucun token Packers configuré — définissez le secret PACKERS_API_TOKEN ou enregistrez un token dans Admin → Livraison.';
+
+function maskToken(token: string | null): string | null {
+  return token ? `••••${token.slice(-4)}` : null;
+}
+
+async function courierPayload(env: Env) {
+  const row = await courierSettingsRow(env);
+  const { token, source } = await resolvePackersToken(env);
+  return {
+    provider: 'packers',
+    isActive: Number(row?.is_active || 0) === 1,
+    hasToken: !!token,
+    tokenSource: source,
+    maskedToken: maskToken(token),
+  };
+}
+
+function packersClient(env: Env, token: string): EcotrackClient {
+  return createEcotrackClient({ baseUrl: env.PACKERS_BASE_URL, token });
+}
+
+function courierErrorResponse(e: unknown): Response {
+  if (e instanceof CourierApiError) {
+    const status = e.status >= 400 && e.status < 600 ? e.status : 502;
+    return fail(e.message, status);
+  }
+  return fail(e instanceof Error ? e.message : 'Courier API error', 502);
+}
+
+function normalizeDzPhone(phone: string): string {
+  let p = phone.replace(/[^\d]/g, '');
+  if (p.startsWith('213') && p.length === 12) p = `0${p.slice(3)}`;
+  if (p.length === 9) p = `0${p}`;
+  return p;
+}
+
 /* ---------------- Router ---------------- */
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -441,6 +506,7 @@ export default {
         if (!rate) return fail('Unknown wilaya', 400);
         const deliveryType = body.delivery === 'desk' || body.delivery === 'stopdesk' ? 'stopdesk' : 'home';
         const fee = deliveryType === 'stopdesk' ? Number(rate.stopdesk_fee_dzd) : Number(rate.home_fee_dzd);
+        if (deliveryType === 'stopdesk' && fee <= 0) return fail('Stop Desk indisponible pour cette wilaya', 400);
 
         const itemsIn: any[] = Array.isArray(body.items) ? body.items : [];
         if (!itemsIn.length) return fail('Cart is empty');
@@ -521,6 +587,92 @@ export default {
             headers: { 'Content-Type': 'text/csv;charset=utf-8', 'Content-Disposition': 'attachment; filename="aridj-commandes-confirmees.csv"', ...CORS },
           });
         }
+        if (seg[2] === 'orders' && seg[3] && seg[4] === 'dispatch' && request.method === 'POST') {
+          const row = await env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(seg[3]).first<Row>();
+          if (!row) return fail('Order not found', 404);
+          if (row.status !== 'confirmed') {
+            return fail(`Seules les commandes confirmées peuvent être envoyées à Packers DZ (statut actuel : ${row.status}).`, 409);
+          }
+          if (row.tracking_code) {
+            return fail(`Commande déjà expédiée chez Packers DZ — tracking ${row.tracking_code}`, 409);
+          }
+          const { token } = await resolvePackersToken(env);
+          if (!token) return fail(NO_TOKEN_MSG, 400);
+          let items: any[] = [];
+          try { items = JSON.parse(String(row.items_json || '[]')); } catch { items = []; }
+          const produit = [...new Set(items.map((it) => String(it.titleFr || '')))].filter(Boolean).join(' + ').slice(0, 255);
+          const remarque = [
+            ...items.map((it) => `${it.titleFr || ''} — ${it.colorFr || ''} / ${it.colorAr || ''} — taille ${it.size || ''} ×${it.qty || 1}`),
+            'فتح الطلبية وتفقدها قبل الدفع / Échange de taille accepté',
+          ].join(' • ').slice(0, 255);
+          let result;
+          try {
+            result = await packersClient(env, token).createOrder({
+              reference: String(row.order_code),
+              nomClient: String(row.customer_name),
+              telephone: normalizeDzPhone(String(row.phone)),
+              adresse: (String(row.address || '').trim() || `${row.commune} — ${row.wilaya_name}`).slice(0, 255),
+              codeWilaya: Number(row.wilaya_code),
+              commune: String(row.commune || row.wilaya_name),
+              montant: Number(row.total_dzd),
+              produit,
+              remarque,
+              stopDesk: row.delivery_type === 'stopdesk',
+            });
+          } catch (e) {
+            return courierErrorResponse(e);
+          }
+          const now = sqlNow();
+          await env.DB.prepare(
+            `UPDATE orders SET tracking_code = ?, courier_provider = 'packers', dispatched_at = ?, label_url = ?, updated_at = ? WHERE id = ?`,
+          ).bind(result.trackingCode, now, `/api/admin/orders/${row.id}/label`, now, row.id).run();
+          const updated = await env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(row.id).first<Row>();
+          return json({
+            ok: true,
+            trackingCode: result.trackingCode,
+            courierStatus: updated?.courier_status || null,
+            warning: result.warning || null,
+            order: updated ? orderRow(updated) : null,
+          });
+        }
+        if (seg[2] === 'orders' && seg[3] && seg[4] === 'label' && request.method === 'GET') {
+          const row = await env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(seg[3]).first<Row>();
+          if (!row) return fail('Order not found', 404);
+          if (!row.tracking_code) return fail('Aucun numéro de suivi pour cette commande', 400);
+          const { token } = await resolvePackersToken(env);
+          if (!token) return fail(NO_TOKEN_MSG, 400);
+          try {
+            const pdf = await packersClient(env, token).fetchLabelPdf(String(row.tracking_code));
+            return new Response(pdf.body, {
+              headers: {
+                'Content-Type': pdf.contentType || 'application/pdf',
+                'Content-Disposition': `attachment; filename="bordereau-${row.order_code}.pdf"`,
+                ...CORS,
+              },
+            });
+          } catch (e) {
+            return courierErrorResponse(e);
+          }
+        }
+        if (seg[2] === 'orders' && seg[3] && seg[4] === 'refresh-status' && request.method === 'POST') {
+          const row = await env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(seg[3]).first<Row>();
+          if (!row) return fail('Order not found', 404);
+          if (!row.tracking_code) return fail('Aucun numéro de suivi pour cette commande', 400);
+          const { token } = await resolvePackersToken(env);
+          if (!token) return fail(NO_TOKEN_MSG, 400);
+          try {
+            const st = await packersClient(env, token).fetchStatus(String(row.tracking_code));
+            const now = sqlNow();
+            await env.DB.prepare(
+              `UPDATE orders SET courier_status = ?, courier_provider = 'packers', updated_at = ? WHERE id = ?`,
+            ).bind(st.status, now, row.id).run();
+            const updated = await env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(row.id).first<Row>();
+            return json({ ok: true, courierStatus: st.status, order: updated ? orderRow(updated) : null });
+          } catch (e) {
+            return courierErrorResponse(e);
+          }
+        }
+
         if (seg[2] === 'orders' && seg[3] && request.method === 'DELETE') {
           await env.DB.prepare('DELETE FROM orders WHERE id = ?').bind(seg[3]).run();
           return json({ ok: true });
@@ -592,6 +744,62 @@ export default {
         if (seg[2] === 'banners' && seg[3] && request.method === 'DELETE') {
           await env.DB.prepare('DELETE FROM banners WHERE id = ?').bind(seg[3]).run();
           return json({ ok: true });
+        }
+
+        if (path === '/api/admin/courier' && request.method === 'GET') {
+          return json({ courier: await courierPayload(env) });
+        }
+        if (path === '/api/admin/courier' && (request.method === 'PUT' || request.method === 'POST')) {
+          const body = await bodyJson<any>(request);
+          const existing = await courierSettingsRow(env);
+          const incoming = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
+          const finalKey = incoming && !incoming.startsWith('•') ? incoming : (existing?.api_key ? String(existing.api_key) : null);
+          const isActive = body.isActive === undefined ? Number(existing?.is_active || 0) : (body.isActive ? 1 : 0);
+          await env.DB.prepare(
+            `INSERT INTO courier_settings (id, provider, api_key, is_active, updated_at) VALUES (1, 'packers', ?, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET provider='packers', api_key=excluded.api_key, is_active=excluded.is_active, updated_at=excluded.updated_at`,
+          ).bind(finalKey, isActive, sqlNow()).run();
+          return json({ courier: await courierPayload(env) });
+        }
+        if (path === '/api/admin/courier/test' && request.method === 'POST') {
+          const { token } = await resolvePackersToken(env);
+          if (!token) return json({ ok: false, message: NO_TOKEN_MSG, status: 400 });
+          try {
+            const res = await packersClient(env, token).testConnection();
+            return json({ ok: true, message: res.message });
+          } catch (e) {
+            if (e instanceof CourierApiError) return json({ ok: false, message: e.message, status: e.status });
+            return json({ ok: false, message: e instanceof Error ? e.message : 'Erreur de connexion', status: 502 });
+          }
+        }
+        if (path === '/api/admin/courier/sync-rates' && request.method === 'POST') {
+          const { token } = await resolvePackersToken(env);
+          if (!token) return fail(NO_TOKEN_MSG, 400);
+          try {
+            const data = await packersClient(env, token).syncRatesData();
+            const existing = await env.DB.prepare('SELECT * FROM shipping_rates').all<Row>();
+            const existingByCode = new Map(existing.results.map((r) => [Number(r.wilaya_code), r]));
+            for (const rate of data.rates) {
+              const prev = existingByCode.get(rate.wilayaCode);
+              const homeFee = rate.homeFeeDzd ?? (prev ? Number(prev.home_fee_dzd) : 800);
+              let deskFee = rate.stopdeskFeeDzd ?? (prev ? Number(prev.stopdesk_fee_dzd) : Math.max(200, homeFee - 200));
+              if (data.stopdeskWilayaCodes && !data.stopdeskWilayaCodes.has(rate.wilayaCode)) deskFee = 0;
+              await env.DB.prepare(
+                `INSERT INTO shipping_rates (wilaya_code, wilaya_name_fr, wilaya_name_ar, home_fee_dzd, stopdesk_fee_dzd, is_active)
+                 VALUES (?, ?, ?, ?, ?, 1)
+                 ON CONFLICT(wilaya_code) DO UPDATE SET wilaya_name_fr=excluded.wilaya_name_fr, wilaya_name_ar=excluded.wilaya_name_ar,
+                   home_fee_dzd=excluded.home_fee_dzd, stopdesk_fee_dzd=excluded.stopdesk_fee_dzd, is_active=1`,
+              ).bind(
+                rate.wilayaCode,
+                rate.wilayaNameFr || (prev ? String(prev.wilaya_name_fr) : ''),
+                prev ? String(prev.wilaya_name_ar || '') : rate.wilayaNameFr,
+                homeFee, deskFee,
+              ).run();
+            }
+            return json({ ok: true, updated: data.rates.length, communesCount: data.communesCount, desksCount: data.desksCount });
+          } catch (e) {
+            return courierErrorResponse(e);
+          }
         }
 
         if (path === '/api/admin/settings' && (request.method === 'PUT' || request.method === 'POST')) {

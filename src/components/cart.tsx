@@ -40,7 +40,12 @@ export function CheckoutForm({
   const [sending, setSending] = useState(false);
 
   const subtotal = lines.reduce((s, l) => s + finalPrice(l.product) * l.qty, 0);
-  const fee = wilayaCode ? deliveryFee(wilayaCode, delivery) : 0;
+  // Fees come from shipping_rates (synced from Packers DZ in API mode).
+  const rate = store.shippingRates.find((r) => r.wilayaCode === wilayaCode);
+  const homeFee = rate ? rate.homeFeeDzd : deliveryFee(wilayaCode || 16, 'home');
+  const deskFee = rate ? rate.stopdeskFeeDzd : deliveryFee(wilayaCode || 16, 'desk');
+  const deskUnavailable = wilayaCode > 0 && !!rate && rate.stopdeskFeeDzd <= 0;
+  const fee = wilayaCode ? (delivery === 'home' ? homeFee : deskFee) : 0;
   const total = subtotal + fee;
 
   const buildWaText = (ref: string, orderTotal: number, summary: string) =>
@@ -141,7 +146,12 @@ export function CheckoutForm({
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
         <div className="field">
           <label htmlFor="co-wilaya">{tr(lang, 'wilaya')} *</label>
-          <select id="co-wilaya" className={`select ${errors.wilaya ? 'error' : ''}`} value={wilayaCode || ''} onChange={(e) => setWilayaCode(Number(e.target.value))}>
+          <select id="co-wilaya" className={`select ${errors.wilaya ? 'error' : ''}`} value={wilayaCode || ''} onChange={(e) => {
+            const code = Number(e.target.value);
+            setWilayaCode(code);
+            const r = store.shippingRates.find((x) => x.wilayaCode === code);
+            if (r && r.stopdeskFeeDzd <= 0 && delivery === 'desk') setDelivery('home');
+          }}>
             <option value="" disabled>{tr(lang, 'selectWilaya')}</option>
             {WILAYAS.map((w) => (
               <option key={w.code} value={w.code}>
@@ -164,12 +174,12 @@ export function CheckoutForm({
           <button type="button" className={`delivery-opt ${delivery === 'home' ? 'active' : ''}`} onClick={() => setDelivery('home')}>
             <span className="opt-icon"><BoxHomeIcon size={22} /></span>
             <span className="opt-title">{tr(lang, 'home')}</span>
-            <span className="opt-fee">{wilayaCode ? <Price value={deliveryFee(wilayaCode, 'home')} /> : '— DA'}</span>
+            <span className="opt-fee">{wilayaCode ? <Price value={homeFee} /> : '— DA'}</span>
           </button>
-          <button type="button" className={`delivery-opt ${delivery === 'desk' ? 'active' : ''}`} onClick={() => setDelivery('desk')}>
+          <button type="button" className={`delivery-opt ${delivery === 'desk' ? 'active' : ''}`} disabled={deskUnavailable} style={deskUnavailable ? { opacity: 0.55, cursor: 'not-allowed' } : undefined} onClick={() => setDelivery('desk')}>
             <span className="opt-icon"><BuildingIcon size={22} /></span>
             <span className="opt-title">{tr(lang, 'desk')}</span>
-            <span className="opt-fee">{wilayaCode ? <Price value={deliveryFee(wilayaCode, 'desk')} /> : '— DA'}</span>
+            <span className="opt-fee">{wilayaCode ? (deskUnavailable ? tr(lang, 'deskUnavailable') : <Price value={deskFee} />) : '— DA'}</span>
           </button>
         </div>
       </div>

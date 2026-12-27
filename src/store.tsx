@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import type { Banner, CartItem, Category, Lang, Order, OrderStatus, Product, Review, Settings } from './types';
-import { SEED_BANNERS, SEED_CATEGORIES, SEED_PRODUCTS, SEED_REVIEWS, SEED_SETTINGS, seedOrders } from './data';
+import type { Banner, CartItem, Category, Lang, Order, OrderStatus, Product, Review, Settings, ShippingRate } from './types';
+import { SEED_BANNERS, SEED_CATEGORIES, SEED_PRODUCTS, SEED_REVIEWS, SEED_SETTINGS, seedOrders, seededShippingRates } from './data';
 
 const STORAGE_KEY = 'aridj-collection-v1';
 
@@ -11,6 +11,7 @@ interface Persisted {
   orders: Order[];
   reviews: Review[];
   settings: Settings;
+  shippingRates: ShippingRate[];
   cart: CartItem[];
   favorites: string[];
   lang: Lang;
@@ -24,6 +25,7 @@ function seedState(): Persisted {
     orders: seedOrders(),
     reviews: SEED_REVIEWS,
     settings: SEED_SETTINGS,
+    shippingRates: seededShippingRates(),
     cart: [],
     favorites: [],
     lang: 'fr',
@@ -65,6 +67,7 @@ interface Store {
   removeFromCart: (key: string) => void;
   clearCart: () => void;
   favorites: string[];
+  shippingRates: ShippingRate[];
   toggleFavorite: (productId: string) => void;
   settings: Settings;
   setSettings: (s: Settings) => void;
@@ -76,6 +79,7 @@ interface Store {
   fetchAdminOrders: (from: Date, to: Date) => Promise<Order[]>;
   exportConfirmedCsv: (range: { from: Date; to: Date }) => Promise<number>;
   apiUpload: (file: File) => Promise<string | null>;
+  refreshShippingRates: () => Promise<void>;
 }
 
 const Ctx = createContext<Store | null>(null);
@@ -106,6 +110,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           banners: Array.isArray(data.banners) && data.banners.length ? data.banners : s.banners,
           reviews: Array.isArray(data.reviews) ? data.reviews : s.reviews,
           settings: data.settings ? { ...s.settings, ...data.settings } : s.settings,
+          shippingRates: Array.isArray(data.shippingRates) && data.shippingRates.length ? data.shippingRates : s.shippingRates,
         }));
       })
       .catch(() => {
@@ -137,7 +142,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const patch = useCallback((p: Partial<Persisted>) => setState((s) => ({ ...s, ...p })), []);
 
   const value = useMemo<Store>(() => {
-    const { products, categories, banners, orders, reviews, settings, cart, favorites, lang } = state;
+    const { products, categories, banners, orders, reviews, settings, cart, favorites, lang, shippingRates } = state;
     const syncErr = () =>
       showToast(lang === 'ar' ? 'خطأ في المزامنة مع الخادم' : 'Erreur de synchronisation avec le serveur');
     const apiFetch = (path: string, init: RequestInit = {}) => {
@@ -232,6 +237,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       removeFromCart: (key) => patch({ cart: cart.filter((c) => c.key !== key) }),
       clearCart: () => patch({ cart: [] }),
       favorites,
+      shippingRates,
+      refreshShippingRates: async () => {
+        try {
+          const res = await fetch('/api/public/bootstrap', { headers: { Accept: 'application/json' } });
+          if (!res.ok) return;
+          const data = await res.json();
+          if (Array.isArray(data.shippingRates) && data.shippingRates.length) patch({ shippingRates: data.shippingRates });
+        } catch { /* offline — keep current rates */ }
+      },
       toggleFavorite: (id) =>
         patch({ favorites: favorites.includes(id) ? favorites.filter((f) => f !== id) : [...favorites, id] }),
       settings,

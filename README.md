@@ -79,6 +79,41 @@ product/category/banner CRUD + reorder, `PUT /api/admin/settings`,
 When no Worker is reachable (plain `npm run dev`), the UI automatically falls
 back to the seeded localStorage demo mode so the prototype always opens.
 
+## Packers DZ (Ecotrack) delivery
+
+Confirmed orders can be dispatched to **Packers DZ** through the Ecotrack API —
+entirely server-side from the Worker, so the API token never reaches the browser.
+
+```bash
+# 1) Token (preferred — a Worker secret, takes priority over the D1 value)
+wrangler secret put PACKERS_API_TOKEN
+# or: Admin Dashboard -> Livraison -> paste the token there (stored in D1
+#     courier_settings, shown masked as ••••1234; the secret always wins)
+
+# 2) Schema (orders gain tracking_code / courier_provider / courier_status /
+#    dispatched_at / label_url) — migrations/002_packers.sql
+npm run db:migrate:local   # or db:migrate for remote D1
+```
+
+Admin → **Livraison** tab:
+
+- Enable Packers + save/test the token ("Test Connection" → `GET /validate/token`).
+- **Sync Rates from Packers DZ** — fetches Ecotrack wilayas/communes/desks/fees
+  and upserts `shipping_rates` (home + stop-desk fee per wilaya; wilayas without
+  a desk get a `0` stop-desk fee, which disables the Stop Desk option at checkout).
+  Checkout then prices Home vs Stop Desk from the synced rates, layout unchanged.
+- **Envoyer à Packers DZ** on a `confirmed` order creates the shipment
+  (`POST /create/order`, all params in the query string per Ecotrack spec) and
+  stores the returned `tracking` on the order row. Pending orders are never
+  auto-sent.
+- **Bordereau (PDF)** proxies `GET /get/order/label` as a PDF download;
+  **Actualiser le statut** polls `GET /get/orders/status` and saves `courier_status`.
+- Provider failures (400/401/422/429, Laravel validation bags, `success:false`
+  business errors) are shown verbatim in the Admin UI — orders are never lost.
+
+The reusable adapter lives in `src/server/couriers/ecotrack.ts`
+(`EcotrackClient`, `CourierApiError`) and is independent of the Worker routing.
+
 ## Structure
 
 ```

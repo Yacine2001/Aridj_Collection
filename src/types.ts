@@ -63,6 +63,19 @@ export interface Order {
   total: number; // DA, incl. delivery
   status: OrderStatus;
   date: string; // ISO
+  trackingCode?: string | null;
+  courierProvider?: string | null;
+  courierStatus?: string | null;
+  dispatchedAt?: string | null;
+  labelUrl?: string | null;
+}
+
+export interface ShippingRate {
+  wilayaCode: number;
+  wilayaNameFr: string;
+  wilayaNameAr: string;
+  homeFeeDzd: number;
+  stopdeskFeeDzd: number;
 }
 
 export interface Review {

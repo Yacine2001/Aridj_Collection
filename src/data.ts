@@ -330,6 +330,17 @@ export const SEED_REVIEWS: Review[] = [
 export function fmtDA(n: number): string {
   return `${Math.round(n).toLocaleString('fr-FR').replace(/\u202F/g, ' ')} DA`;
 }
+/** Offline seed of shipping rates (mirrors the D1 seed); replaced by synced rates in API mode. */
+export function seededShippingRates() {
+  return WILAYAS.map((w) => ({
+    wilayaCode: w.code,
+    wilayaNameFr: w.fr,
+    wilayaNameAr: w.ar,
+    homeFeeDzd: deliveryFee(w.code, 'home'),
+    stopdeskFeeDzd: deliveryFee(w.code, 'desk'),
+  }));
+}
+
 export function finalPrice(p: { price: number; discount: number }): number {
   return Math.round((p.price * (100 - (p.discount || 0))) / 100);
 }
