@@ -796,7 +796,20 @@ export default {
                 homeFee, deskFee,
               ).run();
             }
-            return json({ ok: true, updated: data.rates.length, communesCount: data.communesCount, desksCount: data.desksCount });
+            const resp: Record<string, unknown> = {
+              ok: true,
+              updated: data.rates.length,
+              communesCount: data.communesCount,
+              desksCount: data.desksCount,
+            };
+            if (data.rates.length === 0 && data.feesDebug) {
+              resp.feesDebug = data.feesDebug;
+              resp.warning =
+                `Packers DZ /get/fees: 0 wilaya reconnue. Clés JSON: ${(data.feesDebug.topLevelKeys || []).join(', ')}` +
+                (data.feesDebug.dataKeys?.length ? ` | data: ${data.feesDebug.dataKeys.join(', ')}` : '') +
+                ` — Exemple: ${data.feesDebug.sample}`;
+            }
+            return json(resp);
           } catch (e) {
             return courierErrorResponse(e);
           }

@@ -501,7 +501,15 @@ function CourierManager() {
       const res = await fetch('/api/admin/courier/sync-rates', { method: 'POST', headers: headers() });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Sync failed');
-      setMsg({ kind: 'ok', text: `${tr(lang, 'ratesSynced')} — ${data.updated || 0} wilayas, ${data.communesCount || 0} communes, ${data.desksCount || 0} desks.` });
+      if ((data.updated || 0) === 0 && (data.warning || data.feesDebug)) {
+        const dbg = data.feesDebug || {};
+        setMsg({
+          kind: 'err',
+          text: `${data.warning || 'Sync: 0 wilaya'}${dbg.topLevelKeys?.length ? `\nClés JSON: ${dbg.topLevelKeys.join(', ')}` : ''}${dbg.sample ? `\nExemple: ${dbg.sample}` : ''}`,
+        });
+      } else {
+        setMsg({ kind: 'ok', text: `${tr(lang, 'ratesSynced')} — ${data.updated || 0} wilayas, ${data.communesCount || 0} communes, ${data.desksCount || 0} desks.` });
+      }
       await store.refreshShippingRates();
     } catch (e) {
       setMsg({ kind: 'err', text: e instanceof Error ? e.message : 'Sync failed' });

@@ -37,12 +37,23 @@ export interface CourierRate {
   stopdeskFeeDzd: number | null;
 }
 
+export interface FeesDebugInfo {
+  /** Top-level keys of the /get/fees JSON payload ('(top-level array)' for bare arrays). */
+  topLevelKeys: string[];
+  /** Keys of payload.data when data is an object (e.g. wilaya ids), truncated. */
+  dataKeys?: string[];
+  /** Truncated JSON of the first fees item (or of the whole payload). */
+  sample: string;
+}
+
 export interface CourierSyncData {
   rates: CourierRate[];
   /** Wilaya codes where a stop desk is available; null when unknown (keep fees as-is). */
   stopdeskWilayaCodes: Set<number> | null;
   communesCount: number;
   desksCount: number;
+  /** Set when /get/fees yielded 0 wilayas — describe the raw payload for diagnosis. */
+  feesDebug?: FeesDebugInfo;
 }
 
 export interface CreateCourierOrderInput {
@@ -67,18 +78,70 @@ export interface CreateCourierOrderResult {
 
 type AnyRecord = Record<string, any>;
 
-function extractArray(payload: unknown): AnyRecord[] {
-  if (Array.isArray(payload)) return payload as AnyRecord[];
-  if (payload && typeof payload === 'object') {
-    const obj = payload as AnyRecord;
-    for (const key of ['data', 'wilayas', 'items', 'results', 'fees']) {
-      if (Array.isArray(obj[key])) return obj[key] as AnyRecord[];
+function isPlainObject(v: unknown): v is AnyRecord {
+  return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+
+const ROW_CONTAINER_KEYS = ['data', 'wilayas', 'fees', 'items', 'results', 'tarifs', 'rates'];
+const ROW_MARKER_KEYS = ['wilaya_id', 'code_wilaya', 'wilaya_code', 'wilaya_name', 'tarif', 'livraison', 'commune', 'nom', 'has_stop_desk'];
+
+/**
+ * Normalize the many Ecotrack list shapes into rows:
+ *  - bare arrays: [{...}, {...}]
+ *  - wrapped arrays: { success, data: [...] } (any container key, possibly nested)
+ *  - object maps keyed by id: {"16": {...}, "31": {...}} (bare or under data) —
+ *    the map key is injected as `_mapKey` so the wilaya code can fall back to it
+ *    when rows don't repeat wilaya_id internally
+ *  - a single row object returned directly
+ */
+function extractRows(payload: unknown): AnyRecord[] {
+  if (Array.isArray(payload)) return payload.filter(isPlainObject) as AnyRecord[];
+  if (!isPlainObject(payload)) return [];
+  const obj = payload as AnyRecord;
+  for (const key of ROW_CONTAINER_KEYS) {
+    if (key in obj) {
+      const rows = extractRows(obj[key]);
+      if (rows.length) return rows;
     }
-    // Numeric-keyed objects (Ecotrack communes come back as {"0": {...}, "1": {...}})
-    const values = Object.values(obj).filter((v) => v && typeof v === 'object') as AnyRecord[];
-    if (values.length && values.every((v) => !Array.isArray(v))) return values;
+  }
+  if (ROW_MARKER_KEYS.some((k) => k in obj)) return [obj];
+  const entries = Object.entries(obj).filter(([, v]) => isPlainObject(v));
+  if (entries.length) {
+    return entries.map(([k, v]) => ({ ...(v as AnyRecord), _mapKey: k }));
   }
   return [];
+}
+
+function mapKeyNumber(row: AnyRecord): number | null {
+  const k = row?._mapKey;
+  if (k === undefined || k === null) return null;
+  const n = Number(String(k).replace(/[^0-9.\-]/g, ''));
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/** Describe a raw /get/fees payload (top-level keys + a 1-item sample) for diagnostics. */
+function describeFeesPayload(payload: unknown): FeesDebugInfo {
+  const truncate = (s: string) => (s.length > 600 ? `${s.slice(0, 600)}…` : s);
+  if (Array.isArray(payload)) {
+    return {
+      topLevelKeys: ['(top-level array)'],
+      sample: payload.length ? truncate(JSON.stringify(payload[0]) ?? '') : '(empty array)',
+    };
+  }
+  if (isPlainObject(payload)) {
+    const obj = payload as AnyRecord;
+    const data = obj.data;
+    let first: unknown;
+    if (Array.isArray(data)) first = data[0];
+    else if (isPlainObject(data)) first = Object.values(data)[0];
+    else first = extractRows(payload)[0] ?? payload;
+    return {
+      topLevelKeys: Object.keys(obj),
+      dataKeys: isPlainObject(data) ? Object.keys(data).slice(0, 12) : undefined,
+      sample: truncate(JSON.stringify(first) ?? String(first ?? '')),
+    };
+  }
+  return { topLevelKeys: [], sample: truncate(String(payload ?? '')) };
 }
 
 function firstString(obj: AnyRecord, keys: string[]): string {
@@ -92,13 +155,18 @@ function firstString(obj: AnyRecord, keys: string[]): string {
 function firstNumber(obj: AnyRecord, keys: string[]): number | null {
   for (const k of keys) {
     const v = obj?.[k];
-    if (v !== undefined && v !== null && v !== '') {
-      const n = Number(v);
-      if (Number.isFinite(n)) return n;
-    }
+    if (v === undefined || v === null || typeof v === 'boolean' || typeof v === 'object') continue;
+    // Numeric strings may arrive as "600", "1 200" or "600 DA" — keep digits only
+    const cleaned = typeof v === 'string' ? v.replace(/[^0-9.\-]/g, '') : v;
+    if (cleaned === '') continue;
+    const n = Number(cleaned);
+    if (Number.isFinite(n)) return n;
   }
   return null;
 }
+
+const HOME_FEE_KEYS = ['tarif', 'tarif_home', 'tarif_domicile', 'tarif_livraison', 'home_fee', 'homeFee', 'home_tarif', 'prix_domicile', 'prix_livraison', 'prix', 'domicile', 'home', 'livraison_home'];
+const DESK_FEE_KEYS = ['tarif_stopdesk', 'tarif_stop_desk', 'tarif_bureau', 'stopdesk_tarif', 'stopdesk_fee', 'stopdeskFee', 'prix_stopdesk', 'prix_bureau', 'bureau', 'stopdesk', 'stop_desk', 'desk', 'office'];
 
 /** Extract the provider's exact human-readable error message from any payload shape. */
 function providerErrorMessage(payload: unknown, httpStatus: number): { message: string; code?: string | number } {
@@ -121,6 +189,7 @@ function providerErrorMessage(payload: unknown, httpStatus: number): { message: 
 export class EcotrackClient {
   readonly baseUrl: string;
   private readonly token: string | null;
+  private feesDebugInfo: FeesDebugInfo | null = null;
 
   constructor(baseUrl: string, token: string | null) {
     this.baseUrl = (baseUrl || ECOTRACK_DEFAULT_BASE_URL).replace(/\/+$/, '');
@@ -193,35 +262,65 @@ export class EcotrackClient {
   async getWilayas(): Promise<Map<number, string>> {
     const { payload } = await this.requestJson('/get/wilayas', { method: 'GET' });
     const map = new Map<number, string>();
-    for (const row of extractArray(payload)) {
-      const code = firstNumber(row, ['wilaya_id', 'code_wilaya', 'wilaya_code', 'id', 'code']);
-      if (code) map.set(code, firstString(row, ['wilaya_name', 'nom', 'name', 'wilaya_name_fr']));
+    for (const row of extractRows(payload)) {
+      const nested = isPlainObject(row.wilaya) ? (row.wilaya as AnyRecord) : null;
+      const code =
+        firstNumber(row, ['wilaya_id', 'code_wilaya', 'wilaya_code', 'id', 'code']) ??
+        (nested ? firstNumber(nested, ['wilaya_id', 'code_wilaya', 'code', 'id']) : null) ??
+        mapKeyNumber(row);
+      if (code) {
+        map.set(
+          code,
+          firstString(row, ['wilaya_name', 'nom', 'name', 'wilaya_name_fr']) ||
+            (nested ? firstString(nested, ['wilaya_name', 'nom', 'name']) : '') ||
+            (typeof row.wilaya === 'string' ? String(row.wilaya) : ''),
+        );
+      }
     }
     return map;
   }
 
   async getFees(): Promise<CourierRate[]> {
     const { payload } = await this.requestJson('/get/fees', { method: 'GET' });
-    return extractArray(payload).map((row) => {
-      const livraison = (row.livraison || row.delivery || {}) as AnyRecord;
-      const tarif = (row.tarif || row.prices || {}) as AnyRecord;
-      return {
-        wilayaCode: firstNumber(row, ['wilaya_id', 'code_wilaya', 'wilaya_code', 'id']) ?? 0,
-        wilayaNameFr: firstString(row, ['wilaya_name', 'nom', 'name']),
-        homeFeeDzd: firstNumber(livraison, ['tarif', 'tarif_home', 'home_fee', 'prix'])
-          ?? firstNumber(tarif, ['domicile', 'home'])
-          ?? firstNumber(row, ['tarif_domicile', 'home_fee', 'homeFee', 'prix_domicile']),
-        stopdeskFeeDzd:
-          firstNumber(livraison, ['tarif_stopdesk', 'tarif_stop_desk', 'stopdesk_fee', 'stopdesk'])
-          ?? firstNumber(tarif, ['stopdesk', 'stop_desk', 'bureau'])
-          ?? firstNumber(row, ['tarif_stopdesk', 'stopdesk_fee', 'stopdeskFee', 'prix_stopdesk']),
+    const rows = extractRows(payload);
+    this.feesDebugInfo = describeFeesPayload(payload);
+    const rates: CourierRate[] = [];
+    for (const row of rows) {
+      const nestedWilaya = isPlainObject(row.wilaya) ? (row.wilaya as AnyRecord) : null;
+      const wilayaCode =
+        firstNumber(row, ['wilaya_id', 'code_wilaya', 'wilaya_code', 'id', 'code']) ??
+        (nestedWilaya ? firstNumber(nestedWilaya, ['wilaya_id', 'code_wilaya', 'code', 'id']) : null) ??
+        mapKeyNumber(row);
+      if (!wilayaCode || !Number.isFinite(wilayaCode)) continue;
+      // Fee containers in priority order: the row itself (top-level tarif/tarif_stopdesk),
+      // then nested service objects (livraison is the delivery service).
+      const containers: AnyRecord[] = [row];
+      for (const k of ['livraison', 'delivery', 'tarifs', 'prices', 'fees', 'tarif', 'tarification']) {
+        if (isPlainObject(row[k])) containers.push(row[k] as AnyRecord);
+      }
+      const pick = (keys: string[]): number | null => {
+        for (const c of containers) {
+          const v = firstNumber(c, keys);
+          if (v !== null) return v;
+        }
+        return null;
       };
-    }).filter((r) => r.wilayaCode > 0);
+      rates.push({
+        wilayaCode,
+        wilayaNameFr:
+          firstString(row, ['wilaya_name', 'nom', 'name', 'wilaya_name_fr']) ||
+          (nestedWilaya ? firstString(nestedWilaya, ['wilaya_name', 'nom', 'name']) : '') ||
+          (typeof row.wilaya === 'string' ? String(row.wilaya) : ''),
+        homeFeeDzd: pick(HOME_FEE_KEYS),
+        stopdeskFeeDzd: pick(DESK_FEE_KEYS),
+      });
+    }
+    return rates;
   }
 
   async getCommunes(): Promise<AnyRecord[]> {
     const { payload } = await this.requestJson('/get/communes', { method: 'GET' });
-    return extractArray(payload);
+    return extractRows(payload);
   }
 
   async getDesks(): Promise<AnyRecord[]> {
@@ -230,7 +329,7 @@ export class EcotrackClient {
     const desks: AnyRecord[] = [];
     if (Array.isArray(obj.other_desks)) desks.push(...(obj.other_desks as AnyRecord[]));
     if (obj.my_desk && typeof obj.my_desk === 'object') desks.push(obj.my_desk as AnyRecord);
-    if (!desks.length) desks.push(...extractArray(payload));
+    if (!desks.length) desks.push(...extractRows(payload));
     return desks;
   }
 
@@ -271,7 +370,13 @@ export class EcotrackClient {
       }
     } catch { /* desks optional */ }
 
-    return { rates, stopdeskWilayaCodes, communesCount, desksCount };
+    return {
+      rates,
+      stopdeskWilayaCodes,
+      communesCount,
+      desksCount,
+      ...(rates.length === 0 && this.feesDebugInfo ? { feesDebug: this.feesDebugInfo } : {}),
+    };
   }
 
   /** POST /create/order — ALL parameters travel in the query string (Ecotrack spec). */
