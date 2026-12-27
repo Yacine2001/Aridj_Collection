@@ -43,6 +43,13 @@ export function CheckoutForm({
   const fee = wilayaCode ? deliveryFee(wilayaCode, delivery) : 0;
   const total = subtotal + fee;
 
+  const buildWaText = (ref: string, orderTotal: number, summary: string) =>
+    encodeURIComponent(
+      lang === 'ar'
+        ? `سلام، أنا ${name.trim()} 🌸\nأود تأكيد طلبي ${ref}:\n${summary}\nالمجموع: ${orderTotal} DA (الدفع عند الاستلام)\nالولاية: ${wilayaName(wilayaCode, 'ar')} — ${commune.trim()}\nالتوصيل: ${delivery === 'home' ? 'للمنزل' : 'Stop Desk'}${notes ? `\nملاحظات: ${notes}` : ''}`
+        : `Bonjour, je suis ${name.trim()} 🌸\nJe confirme ma commande ${ref} :\n${summary}\nTotal : ${orderTotal} DA (paiement à la livraison)\nWilaya : ${wilayaName(wilayaCode, 'fr')} — ${commune.trim()}\nLivraison : ${delivery === 'home' ? 'à domicile' : 'Stop Desk'}${notes ? `\nNotes : ${notes}` : ''}`,
+    );
+
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     const errs: typeof errors = {};
@@ -53,12 +60,46 @@ export function CheckoutForm({
     setErrors(errs);
     if (Object.keys(errs).length) return;
 
+    const itemsSummary = lines
+      .map((l) => `${lang === 'ar' ? l.product.nameAr : l.product.nameFr} ×${l.qty}`)
+      .join(' + ');
+
+    // Cloudflare Worker API mode: the server re-prices from D1 + shipping_rates.
+    if (store.apiMode) {
+      setSending(true);
+      fetch('/api/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customer: { name: name.trim(), phone: phone.replace(/[\s-]/g, '') },
+          wilayaCode,
+          commune: commune.trim(),
+          notes,
+          delivery,
+          items: lines.map((l) => ({ productId: l.product.id, colorId: l.color.id, size: l.size, qty: l.qty })),
+        }),
+      })
+        .then(async (r) => {
+          const d = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(d.error || 'order failed');
+          return d;
+        })
+        .then((d) => {
+          const ref = d.order?.ref || d.orderCode;
+          const serverTotal = d.order?.total ?? d.total ?? total;
+          onOrderCreated([ref], buildWaText(ref, serverTotal, itemsSummary));
+        })
+        .catch(() => {
+          setSending(false);
+          store.showToast(lang === 'ar' ? 'تعذر إرسال الطلب، حاولي مجدداً' : 'Échec de l\u2019envoi de la commande, réessayez');
+        });
+      return;
+    }
+
+    // Offline/demo mode (localStorage catalogue)
     setSending(true);
     window.setTimeout(() => {
       const ref = `AR-${String(Date.now()).slice(-6)}`;
-      const itemsSummary = lines
-        .map((l) => `${lang === 'ar' ? l.product.nameAr : l.product.nameFr} ×${l.qty}`)
-        .join(' + ');
       const order: Order = {
         id: uid('ord'),
         ref,
@@ -76,12 +117,7 @@ export function CheckoutForm({
         date: new Date().toISOString(),
       };
       setOrders([order, ...orders]);
-      const waText = encodeURIComponent(
-        lang === 'ar'
-          ? `سلام، أنا ${name.trim()} 🌸\nأود تأكيد طلبي ${ref}:\n${itemsSummary}\nالمجموع: ${total} DA (الدفع عند الاستلام)\nالولاية: ${wilayaName(wilayaCode, 'ar')} — ${commune.trim()}\nالتوصيل: ${delivery === 'home' ? 'للمنزل' : 'Stop Desk'}${notes ? `\nملاحظات: ${notes}` : ''}`
-          : `Bonjour, je suis ${name.trim()} 🌸\nJe confirme ma commande ${ref} :\n${itemsSummary}\nTotal : ${total} DA (paiement à la livraison)\nWilaya : ${wilayaName(wilayaCode, 'fr')} — ${commune.trim()}\nLivraison : ${delivery === 'home' ? 'à domicile' : 'Stop Desk'}${notes ? `\nNotes : ${notes}` : ''}`,
-      );
-      onOrderCreated([ref], waText);
+      onOrderCreated([ref], buildWaText(ref, total, itemsSummary));
     }, 650);
   };
 

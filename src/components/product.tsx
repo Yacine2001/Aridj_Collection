@@ -34,6 +34,7 @@ export function ProductDetail({
 
   const initColorIdx = Math.max(0, product?.colors.findIndex((c) => c.id === initialColorId) ?? 0);
   const [colorIdx, setColorIdx] = useState(initColorIdx);
+  const [slideIdx, setSlideIdx] = useState(initColorIdx);
   const [size, setSize] = useState<string>(() => {
     if (!product) return '';
     return product.sizes.includes('M') ? 'M' : product.sizes[0];
@@ -65,14 +66,29 @@ export function ProductDetail({
   }
 
   const color = product.colors[colorIdx] ?? product.colors[0];
+  const slides = [
+    ...product.colors.map((c, i) => ({
+      image: c.image, filter: c.filter, position: c.position, colorIndex: i,
+      label: lang === 'ar' ? c.nameAr : c.nameFr,
+    })),
+    ...(product.images || []).map((img) => ({
+      image: img, filter: undefined as string | undefined, position: undefined as string | undefined, colorIndex: -1, label: '',
+    })),
+  ];
   const isFav = favorites.includes(product.id);
   const out = product.stock === 'out';
   const related = products.filter((p) => p.categoryId === product.categoryId && p.id !== product.id).slice(0, 4);
   const cat = store.categories.find((c) => c.id === product.categoryId);
 
+  const pickSlide = (idx: number) => {
+    setSlideIdx(idx);
+    const ci = slides[idx]?.colorIndex ?? -1;
+    if (ci >= 0) setColorIdx(ci);
+    scrollToSlide(trackRef.current, idx);
+  };
   const pickColor = (idx: number) => {
     setColorIdx(idx);
-    scrollToSlide(trackRef.current, idx);
+    pickSlide(idx);
   };
 
   const handleAdd = () => {
@@ -129,28 +145,31 @@ export function ProductDetail({
                 onScroll={(e) => {
                   const w = e.currentTarget.clientWidth || 1;
                   const i = Math.round(Math.abs(e.currentTarget.scrollLeft) / w);
-                  if (product.colors[i] && i !== colorIdx) setColorIdx(i);
+                  if (slides[i]) {
+                    setSlideIdx(i);
+                    if (slides[i].colorIndex >= 0 && slides[i].colorIndex !== colorIdx) setColorIdx(slides[i].colorIndex);
+                  }
                 }}
               >
-                {product.colors.map((c) => (
-                  <div className="card-slide" key={c.id}>
-                    <img src={c.image} alt={lang === 'ar' ? product.nameAr : product.nameFr} style={{ filter: c.filter, objectPosition: c.position ?? 'center top' }} />
+                {slides.map((s, i) => (
+                  <div className="card-slide" key={`${s.image}-${i}`}>
+                    <img src={s.image} alt={lang === 'ar' ? product.nameAr : product.nameFr} style={{ filter: s.filter, objectPosition: s.position ?? 'center top' }} />
                   </div>
                 ))}
               </div>
-              {product.colors.length > 1 && (
+              {slides.length > 1 && (
                 <div className="card-dots">
-                  {product.colors.map((c, i) => (
-                    <span key={c.id} className={`card-dot ${i === colorIdx ? 'active' : ''}`} />
+                  {slides.map((s, i) => (
+                    <span key={`${s.image}-${i}`} className={`card-dot ${i === slideIdx ? 'active' : ''}`} />
                   ))}
                 </div>
               )}
             </div>
-            {product.colors.length > 1 && (
+            {slides.length > 1 && (
               <div className="thumb-row no-scrollbar">
-                {product.colors.map((c, i) => (
-                  <button key={c.id} className={`thumb-btn ${i === colorIdx ? 'active' : ''}`} onClick={() => pickColor(i)} aria-label={lang === 'ar' ? c.nameAr : c.nameFr}>
-                    <img src={c.image} alt="" style={{ filter: c.filter }} />
+                {slides.map((s, i) => (
+                  <button key={`${s.image}-${i}`} className={`thumb-btn ${i === slideIdx ? 'active' : ''}`} onClick={() => pickSlide(i)} aria-label={s.label}>
+                    <img src={s.image} alt="" style={{ filter: s.filter }} />
                   </button>
                 ))}
               </div>

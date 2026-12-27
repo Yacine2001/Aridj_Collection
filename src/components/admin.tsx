@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import type { Banner, Category, ColorVariant, Order, OrderStatus, Product, View } from '../types';
 import { useStore, uid } from '../store';
 import { tr } from '../i18n';
@@ -70,7 +70,7 @@ function readFileAsDataURL(file: File): Promise<string> {
 }
 
 function ImageUploadButton({ onImage }: { onImage: (dataUrl: string) => void }) {
-  const { lang } = useStore();
+  const { lang, apiMode, apiUpload } = useStore();
   const [busy, setBusy] = useState(false);
   return (
     <label className="upload-btn">
@@ -83,7 +83,13 @@ function ImageUploadButton({ onImage }: { onImage: (dataUrl: string) => void }) 
           const f = e.target.files?.[0];
           if (!f) return;
           setBusy(true);
-          try { onImage(await readFileAsDataURL(f)); } finally { setBusy(false); }
+          try {
+            if (apiMode) {
+              const url = await apiUpload(f);
+              if (url) { onImage(url); return; }
+            }
+            onImage(await readFileAsDataURL(f));
+          } finally { setBusy(false); }
         }}
       />
     </label>
@@ -142,7 +148,7 @@ function ChronoBar({
 }
 
 /* ---------------- Orders table + CSV ---------------- */
-function OrdersTable({ orders, onDeleteRequest }: { orders: Order[]; onDeleteRequest: (o: Order) => void }) {
+function OrdersTable({ orders, onDeleteRequest, onStatusChange }: { orders: Order[]; onDeleteRequest: (o: Order) => void; onStatusChange?: (o: Order, s: OrderStatus) => void }) {
   const store = useStore();
   const { lang, setOrderStatus } = store;
   const fmt = (iso: string) =>
@@ -202,7 +208,7 @@ function OrdersTable({ orders, onDeleteRequest }: { orders: Order[]; onDeleteReq
                   <select
                     className={`status-select st-${o.status}`}
                     value={o.status}
-                    onChange={(e) => setOrderStatus(o.id, e.target.value as OrderStatus)}
+                    onChange={(e) => (onStatusChange ? onStatusChange(o, e.target.value as OrderStatus) : setOrderStatus(o.id, e.target.value as OrderStatus))}
                     aria-label={tr(lang, 'colStatus')}
                   >
                     <option value="pending">{tr(lang, 'stPending')}</option>
@@ -261,6 +267,7 @@ function ProductForm({ initial, onClose }: { initial: Product; onClose: () => vo
   const { lang, categories, upsertProduct, showToast } = store;
   const [form, setForm] = useState<Product>(() => JSON.parse(JSON.stringify(initial)) as Product);
   const [sizesText, setSizesText] = useState(initial.sizes.join(', '));
+  const [imagesText, setImagesText] = useState((initial.images || []).join('\n'));
   const [error, setError] = useState('');
 
   const set = (patch: Partial<Product>) => setForm((f) => ({ ...f, ...patch }));
@@ -278,6 +285,7 @@ function ProductForm({ initial, onClose }: { initial: Product; onClose: () => vo
       price: Math.max(0, Number(form.price) || 0),
       discount: Math.min(90, Math.max(0, Number(form.discount) || 0)),
       sizes: sizes.length ? sizes : ['Standard'],
+      images: imagesText.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean),
     });
     showToast(lang === 'ar' ? 'تم حفظ المنتج ✓' : 'Produit enregistré ✓');
     onClose();
@@ -324,6 +332,10 @@ function ProductForm({ initial, onClose }: { initial: Product; onClose: () => vo
         </div>
         <div className="field"><label>{tr(lang, 'descFr')}</label><textarea className="textarea" rows={3} value={form.descFr} onChange={(e) => set({ descFr: e.target.value })} /></div>
         <div className="field"><label>{tr(lang, 'descAr')}</label><textarea className="textarea" rows={3} dir="rtl" value={form.descAr} onChange={(e) => set({ descAr: e.target.value })} /></div>
+        <div className="field" style={{ gridColumn: '1 / -1' }}>
+          <label>{lang === 'ar' ? 'صور إضافية للمعرض (رابط في كل سطر)' : 'Images supplémentaires de la galerie (une URL par ligne)'}</label>
+          <textarea className="textarea" rows={2} dir="ltr" value={imagesText} onChange={(e) => setImagesText(e.target.value)} placeholder="/images/…" />
+        </div>
       </div>
 
       <h4 style={{ margin: '18px 0 10px', color: 'var(--espresso)' }}>{tr(lang, 'colorVariants')} *</h4>
@@ -419,8 +431,22 @@ export function AdminDashboard({ navigate }: { navigate: (v: View) => void }) {
   }, [preset, from, to]);
 
   const inRange = (list: Order[], [s, e]: [Date, Date]) => list.filter((o) => +new Date(o.date) >= +s && +new Date(o.date) <= +e);
-  const curOrders = useMemo(() => inRange(orders, range).sort((a, b) => +new Date(b.date) - +new Date(a.date)), [orders, range]);
-  const prevOrders = useMemo(() => inRange(orders, prevRangeDates), [orders, prevRangeDates]);
+  const localCur = useMemo(() => inRange(orders, range).sort((a, b) => +new Date(b.date) - +new Date(a.date)), [orders, range]);
+  const localPrev = useMemo(() => inRange(orders, prevRangeDates), [orders, prevRangeDates]);
+  const [serverCur, setServerCur] = useState<Order[] | null>(null);
+  const [serverPrev, setServerPrev] = useState<Order[] | null>(null);
+  // API mode: chronological filters + previous-period growth query D1 directly.
+  useEffect(() => {
+    if (!store.apiMode) return;
+    let alive = true;
+    Promise.all([store.fetchAdminOrders(range[0], range[1]), store.fetchAdminOrders(prevRangeDates[0], prevRangeDates[1])])
+      .then(([c, p]) => { if (alive) { setServerCur(c); setServerPrev(p); } })
+      .catch(() => { /* keep local fallback */ });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [store.apiMode, range, prevRangeDates]);
+  const curOrders = store.apiMode && serverCur ? serverCur : localCur;
+  const prevOrders = store.apiMode && serverPrev ? serverPrev : localPrev;
 
   const kpis = useMemo(() => {
     const calc = (list: Order[]) => ({
@@ -453,7 +479,16 @@ export function AdminDashboard({ navigate }: { navigate: (v: View) => void }) {
     { key: 'banners', label: tr(lang, 'bannersTab'), icon: <SparkleIcon size={16} /> },
   ];
 
-  const handleExport = () => {
+  const handleExport = async () => {
+    if (store.apiMode) {
+      try {
+        const n = await store.exportConfirmedCsv({ from: range[0], to: range[1] });
+        store.showToast(lang === 'ar' ? `تم تصدير ${n} طلب مؤكد` : `${n} commande(s) confirmée(s) exportée(s)`);
+      } catch {
+        store.showToast(lang === 'ar' ? 'خطأ في التصدير' : 'Erreur d\u2019export');
+      }
+      return;
+    }
     const n = exportConfirmedCsv(curOrders);
     store.showToast(lang === 'ar' ? `تم تصدير ${n} طلب مؤكد` : `${n} commande(s) confirmée(s) exportée(s)`);
   };
@@ -467,7 +502,7 @@ export function AdminDashboard({ navigate }: { navigate: (v: View) => void }) {
         </div>
         <button
           className="btn btn-light btn-sm"
-          onClick={() => { sessionStorage.removeItem('aridj-admin'); navigate({ type: 'home' }); }}
+          onClick={() => { sessionStorage.removeItem('aridj-admin'); sessionStorage.removeItem('aridj-admin-token'); navigate({ type: 'home' }); }}
         >
           <LogoutIcon size={15} /> {tr(lang, 'logout')}
         </button>
@@ -484,6 +519,11 @@ export function AdminDashboard({ navigate }: { navigate: (v: View) => void }) {
       {(tab === 'overview' || tab === 'orders') && (
         <>
           {chronoBar}
+          {store.apiMode && !serverCur && (
+            <p style={{ fontSize: 12.5, color: 'var(--muted)', marginBottom: 10 }}>
+              {lang === 'ar' ? 'جارٍ التحميل من Cloudflare D1…' : 'Chargement depuis Cloudflare D1…'}
+            </p>
+          )}
           <div className="kpi-grid">
             {kpis.map((k) => (
               <div className="kpi-card" key={k.label}>
@@ -507,7 +547,15 @@ export function AdminDashboard({ navigate }: { navigate: (v: View) => void }) {
             </button>
           </div>
           <p style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 10 }}>{tr(lang, 'onlyConfirmedExport')}</p>
-          <OrdersTable orders={tab === 'overview' ? curOrders.slice(0, 8) : curOrders} onDeleteRequest={setDeleteOrderTarget} />
+          <OrdersTable
+            orders={tab === 'overview' ? curOrders.slice(0, 8) : curOrders}
+            onDeleteRequest={setDeleteOrderTarget}
+            onStatusChange={(o, s) => {
+              store.setOrderStatus(o.id, s);
+              setServerCur((c) => (c ? c.map((x) => (x.id === o.id ? { ...x, status: s } : x)) : c));
+              setServerPrev((c) => (c ? c.map((x) => (x.id === o.id ? { ...x, status: s } : x)) : c));
+            }}
+          />
         </>
       )}
 
@@ -567,6 +615,8 @@ export function AdminDashboard({ navigate }: { navigate: (v: View) => void }) {
           onCancel={() => setDeleteOrderTarget(null)}
           onConfirm={() => {
             store.deleteOrder(deleteOrderTarget.id);
+            setServerCur((c) => (c ? c.filter((x) => x.id !== deleteOrderTarget.id) : c));
+            setServerPrev((c) => (c ? c.filter((x) => x.id !== deleteOrderTarget.id) : c));
             setDeleteOrderTarget(null);
             store.showToast(tr(lang, 'delete'));
           }}
@@ -839,16 +889,18 @@ function BannersManager() {
 
 /* ---------------- PIN gate ---------------- */
 export function AdminGate({ navigate }: { navigate: (v: View) => void }) {
-  const { lang } = useStore();
+  const store = useStore();
+  const { lang } = store;
   const [pin, setPin] = useState('');
   const [error, setError] = useState(false);
-  const [authed, setAuthed] = useState(() => sessionStorage.getItem('aridj-admin') === '1');
+  const [authed, setAuthed] = useState(() => sessionStorage.getItem('aridj-admin') === '1' || !!sessionStorage.getItem('aridj-admin-token'));
 
   if (authed) return <AdminDashboard navigate={navigate} />;
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (pin === '2026') {
+    const ok = await store.adminLogin(pin);
+    if (ok) {
       sessionStorage.setItem('aridj-admin', '1');
       setAuthed(true);
     } else {
@@ -879,7 +931,9 @@ export function AdminGate({ navigate }: { navigate: (v: View) => void }) {
             autoFocus
           />
           {error && <span className="field-error">{tr(lang, 'wrongPin')}</span>}
-          <span className="field-hint">{tr(lang, 'pinHint')}</span>
+          <span className="field-hint">{store.apiMode
+            ? (lang === 'ar' ? 'كلمة المرور = سرّ ADMIN_PASSWORD في Worker (تجريبي: 2026)' : 'Mot de passe = secret ADMIN_PASSWORD du Worker (démo : 2026)')
+            : tr(lang, 'pinHint')}</span>
         </div>
         <button type="submit" className="btn btn-gold btn-block" style={{ padding: 14 }}>{tr(lang, 'loginBtn')}</button>
         <button type="button" className="btn btn-light btn-block" style={{ marginTop: 10 }} onClick={() => navigate({ type: 'home' })}>

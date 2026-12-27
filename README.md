@@ -30,9 +30,9 @@ unlimited colour variants each linked to its own image — URL or upload); a cat
 (add / rename / reorder / delete); and a banner + store-text manager (slides with titles & linked
 categories, announcement bar FR/AR, tagline, trust badges, WhatsApp number).
 
-Seed data (12 products, 20 orders across the last month, reviews) is generated on first load and
-everything persists in `localStorage`. Use **"Réinitialiser les données démo"** in Admin → Overview
-to restore it.
+Seed data (12 products, sample orders/reviews) comes ready in `migrations/001_init.sql` for
+D1, or is generated on first load in offline demo mode. In Admin → Overview,
+**"Réinitialiser les données démo"** resets the offline demo state.
 
 ## Design system
 
@@ -41,15 +41,43 @@ blush `#E8CFCB` · Playfair Display + Great Vibes script (FR), Cairo (AR). The b
 a circular gold-on-black badge in the header and the full artwork in the footer
 (`public/images/logo-circle.png`, `logo-original.jpg`).
 
-## Going live with Supabase / Vercel
+## Cloudflare deployment (D1 + R2 + Workers)
 
-- **Vercel:** import this repo; framework preset *Vite*, build `npm run build`, output `dist/`.
-  Routing is hash-based (`#/admin`), so no rewrites are required.
-- **Supabase:** run [`supabase/schema.sql`](supabase/schema.sql) in the SQL editor of your project,
-  then set `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` (see `.env.example`) and swap the
-  persistence layer in `src/store.tsx` from `localStorage` to the `store_state` row — the state
-  shape is identical. Before production, tighten the demo RLS policies to authenticated admins
-  and replace the demo PIN gate with Supabase Auth.
+The storefront and Admin Dashboard run against a Cloudflare Worker API backed by
+**D1** (`DB`) for catalogue/orders/reviews/settings and **R2** (`MEDIA`) for uploads.
+`wrangler.jsonc` is ready — only the D1 `database_id` placeholder needs replacing.
+
+```bash
+# 1) Create the backing resources (once)
+npm i -g wrangler && wrangler login
+wrangler d1 create aridj-collection-db      # paste the returned id into wrangler.jsonc
+wrangler r2 bucket create aridj-collection-media
+
+# 2) Schema + seed (categories, 12 products with variants, banners, settings,
+#    69 shipping rates, sample orders/reviews) — migrations/001_init.sql
+npm run db:migrate:local                     # local D1 (.wrangler/state)
+npm run db:migrate                           # remote D1
+
+# 3) Admin secret (used for HMAC session tokens on /api/admin/*)
+wrangler secret put ADMIN_PASSWORD           # production
+# local dev: copy .dev.vars.example to .dev.vars (demo password: 2026)
+
+# 4) Run / deploy
+npm run dev:cf                               # Worker API locally on :8787 (D1+R2 emulated)
+npm run dev                                  # Vite on :5173, proxies /api -> :8787
+npm run deploy                               # build dist/ + wrangler deploy (Worker + Assets)
+```
+
+API surface: `GET /api/public/bootstrap` (catalogue, settings, rates, reviews),
+`POST /api/orders` (server re-prices from D1 + `shipping_rates`),
+`POST /api/reviews`, `POST /api/admin/login`, authenticated
+`/api/admin/orders` (date-filtered), `/api/admin/kpis` (current vs. previous
+period growth), `/api/admin/orders/export.csv` (confirmed only),
+product/category/banner CRUD + reorder, `PUT /api/admin/settings`,
+`POST /api/admin/upload` → R2, served at `GET /api/media/*`.
+
+When no Worker is reachable (plain `npm run dev`), the UI automatically falls
+back to the seeded localStorage demo mode so the prototype always opens.
 
 ## Structure
 
@@ -65,5 +93,7 @@ src/
     product.tsx    product page: gallery, COD form, reviews, related items
     cart.tsx       cart page, COD checkout form, WhatsApp success screen
     admin.tsx      PIN gate + full dashboard (KPIs, orders, products, categories, banners)
+worker/index.ts  Cloudflare Worker API (D1 + R2, HMAC admin auth)
+migrations/      001_init.sql — D1 schema + seed (69 wilaya shipping rates)
 public/images/     generated product photography + brand logo assets
 ```

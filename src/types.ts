@@ -23,6 +23,7 @@ export interface Product {
   descFr: string;
   descAr: string;
   colors: ColorVariant[];
+  images?: string[]; // additional gallery images (product_images)
   isNew?: boolean;
   featured?: boolean;
 }
