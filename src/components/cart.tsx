@@ -1,6 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import type { ColorVariant, DeliveryType, Order, Product, View } from '../types';
-import { useStore, uid } from '../store';
+import { useStore, uid, useWilayaGeo } from '../store';
 import { tr } from '../i18n';
 import { WILAYAS, deliveryFee, finalPrice, pad2, wilayaName } from '../data';
 import {
@@ -46,6 +46,22 @@ export function CheckoutForm({
   const deskFee = rate ? rate.stopdeskFeeDzd : deliveryFee(wilayaCode || 16, 'desk');
   const deskUnavailable = wilayaCode > 0 && !!rate && rate.stopdeskFeeDzd <= 0;
   const fee = wilayaCode ? (delivery === 'home' ? homeFee : deskFee) : 0;
+
+  // Synced Packers DZ geography: communes/desks for the selected wilaya (from D1)
+  const { communes, desks, geoLoaded } = useWilayaGeo(wilayaCode);
+  const deskCommunes = communes.filter((c) => c.hasStopDesk);
+  const noDeskCoverage = wilayaCode > 0 && geoLoaded && desks.length === 0 && deskCommunes.length === 0;
+  const [deskKey, setDeskKey] = useState('');
+  useEffect(() => { store.refreshShippingRates(); }, []); // fresh synced rates on mount
+  useEffect(() => { setCommune(''); setDeskKey(''); }, [wilayaCode]);
+  useEffect(() => { if (noDeskCoverage && delivery === 'desk') setDelivery('home'); }, [noDeskCoverage, delivery]);
+  const wilayaOptions = store.apiMode && store.shippingRates.length
+    ? [...store.shippingRates].sort((a, b) => a.wilayaCode - b.wilayaCode).map((r) => ({
+        code: r.wilayaCode,
+        fr: r.wilayaNameFr || wilayaName(r.wilayaCode, 'fr'),
+        ar: r.wilayaNameAr || wilayaName(r.wilayaCode, 'ar'),
+      }))
+    : WILAYAS.map((w) => ({ code: w.code, fr: w.fr, ar: w.ar }));
   const total = subtotal + fee;
 
   const buildWaText = (ref: string, orderTotal: number, summary: string) =>
@@ -69,6 +85,8 @@ export function CheckoutForm({
       .map((l) => `${lang === 'ar' ? l.product.nameAr : l.product.nameFr} ×${l.qty}`)
       .join(' + ');
 
+    const finalNotes = [notes.trim(), delivery === 'desk' && deskKey ? `Stop Desk: ${deskKey.replace('|', ' — ')}` : ''].filter(Boolean).join('\n');
+
     // Cloudflare Worker API mode: the server re-prices from D1 + shipping_rates.
     if (store.apiMode) {
       setSending(true);
@@ -79,7 +97,7 @@ export function CheckoutForm({
           customer: { name: name.trim(), phone: phone.replace(/[\s-]/g, '') },
           wilayaCode,
           commune: commune.trim(),
-          notes,
+          notes: finalNotes,
           delivery,
           items: lines.map((l) => ({ productId: l.product.id, colorId: l.color.id, size: l.size, qty: l.qty })),
         }),
@@ -153,7 +171,7 @@ export function CheckoutForm({
             if (r && r.stopdeskFeeDzd <= 0 && delivery === 'desk') setDelivery('home');
           }}>
             <option value="" disabled>{tr(lang, 'selectWilaya')}</option>
-            {WILAYAS.map((w) => (
+            {wilayaOptions.map((w) => (
               <option key={w.code} value={w.code}>
                 {pad2(w.code)} — {lang === 'ar' ? w.ar : w.fr}
               </option>
@@ -163,7 +181,16 @@ export function CheckoutForm({
         </div>
         <div className="field">
           <label htmlFor="co-commune">{tr(lang, 'commune')} *</label>
-          <input id="co-commune" className={`input ${errors.commune ? 'error' : ''}`} value={commune} onChange={(e) => setCommune(e.target.value)} placeholder={lang === 'ar' ? 'البلدية' : 'Commune'} />
+          {communes.length > 0 ? (
+            <select id="co-commune" className={`select ${errors.commune ? 'error' : ''}`} value={commune} onChange={(e) => setCommune(e.target.value)}>
+              <option value="" disabled>{tr(lang, 'selectCommune')}</option>
+              {(delivery === 'desk' ? deskCommunes : communes).map((c) => (
+                <option key={`${c.wilayaCode}-${c.name}`} value={c.name}>{c.name}</option>
+              ))}
+            </select>
+          ) : (
+            <input id="co-commune" className={`input ${errors.commune ? 'error' : ''}`} value={commune} onChange={(e) => setCommune(e.target.value)} placeholder={lang === 'ar' ? 'البلدية' : 'Commune'} />
+          )}
           {errors.commune && <span className="field-error">{errors.commune}</span>}
         </div>
       </div>
@@ -176,13 +203,36 @@ export function CheckoutForm({
             <span className="opt-title">{tr(lang, 'home')}</span>
             <span className="opt-fee">{wilayaCode ? <Price value={homeFee} /> : '— DA'}</span>
           </button>
-          <button type="button" className={`delivery-opt ${delivery === 'desk' ? 'active' : ''}`} disabled={deskUnavailable} style={deskUnavailable ? { opacity: 0.55, cursor: 'not-allowed' } : undefined} onClick={() => setDelivery('desk')}>
+          <button type="button" className={`delivery-opt ${delivery === 'desk' ? 'active' : ''}`} disabled={deskUnavailable} style={deskUnavailable ? { opacity: 0.55, cursor: 'not-allowed' } : undefined} onClick={() => {
+                setDelivery('desk');
+                if (communes.length && commune && !deskCommunes.some((c) => c.name === commune)) { setCommune(''); setDeskKey(''); }
+              }}>
             <span className="opt-icon"><BuildingIcon size={22} /></span>
             <span className="opt-title">{tr(lang, 'desk')}</span>
             <span className="opt-fee">{wilayaCode ? (deskUnavailable ? tr(lang, 'deskUnavailable') : <Price value={deskFee} />) : '— DA'}</span>
           </button>
         </div>
       </div>
+
+      {delivery === 'desk' && desks.length > 0 && (
+        <div className="field">
+          <label htmlFor="co-desk">{tr(lang, 'selectDesk')} *</label>
+          <select id="co-desk" className="select" value={deskKey} onChange={(e) => {
+            const key = e.target.value;
+            setDeskKey(key);
+            const d = desks.find((x) => `${x.name}|${x.commune}` === key);
+            if (d) setCommune(d.commune || d.name);
+          }}>
+            <option value="" disabled>{tr(lang, 'selectDesk')}</option>
+            {desks.map((d) => (
+              <option key={`${d.name}|${d.commune}`} value={`${d.name}|${d.commune}`}>
+                {d.name}{d.commune ? ` — ${d.commune}` : ''}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      {noDeskCoverage && <div className="desk-warning">{tr(lang, 'noStopDeskInWilaya')}</div>}
 
       <div className="field">
         <label htmlFor="co-notes">{tr(lang, 'addressNotes')}</label>

@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import type { Banner, CartItem, Category, Lang, Order, OrderStatus, Product, Review, Settings, ShippingRate } from './types';
+import type { Banner, CartItem, Category, CommuneOption, DeskOption, Lang, Order, OrderStatus, Product, Review, Settings, ShippingRate } from './types';
 import { SEED_BANNERS, SEED_CATEGORIES, SEED_PRODUCTS, SEED_REVIEWS, SEED_SETTINGS, seedOrders, seededShippingRates } from './data';
 
 const STORAGE_KEY = 'aridj-collection-v1';
@@ -80,6 +80,8 @@ interface Store {
   exportConfirmedCsv: (range: { from: Date; to: Date }) => Promise<number>;
   apiUpload: (file: File) => Promise<string | null>;
   refreshShippingRates: () => Promise<void>;
+  fetchCommunes: (wilayaCode: number) => Promise<CommuneOption[]>;
+  fetchDesks: (wilayaCode: number) => Promise<DeskOption[]>;
 }
 
 const Ctx = createContext<Store | null>(null);
@@ -240,11 +242,27 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       shippingRates,
       refreshShippingRates: async () => {
         try {
-          const res = await fetch('/api/public/bootstrap', { headers: { Accept: 'application/json' } });
+          const res = await fetch('/api/shipping-rates', { headers: { Accept: 'application/json' } });
           if (!res.ok) return;
           const data = await res.json();
-          if (Array.isArray(data.shippingRates) && data.shippingRates.length) patch({ shippingRates: data.shippingRates });
+          if (Array.isArray(data.rates) && data.rates.length) patch({ shippingRates: data.rates });
         } catch { /* offline — keep current rates */ }
+      },
+      fetchCommunes: async (wilayaCode: number): Promise<CommuneOption[]> => {
+        try {
+          const res = await fetch(`/api/communes?wilaya_code=${wilayaCode}`, { headers: { Accept: 'application/json' } });
+          if (!res.ok) return [];
+          const data = await res.json();
+          return Array.isArray(data.communes) ? data.communes : [];
+        } catch { return []; }
+      },
+      fetchDesks: async (wilayaCode: number): Promise<DeskOption[]> => {
+        try {
+          const res = await fetch(`/api/desks?wilaya_code=${wilayaCode}`, { headers: { Accept: 'application/json' } });
+          if (!res.ok) return [];
+          const data = await res.json();
+          return Array.isArray(data.desks) ? data.desks : [];
+        } catch { return []; }
       },
       toggleFavorite: (id) =>
         patch({ favorites: favorites.includes(id) ? favorites.filter((f) => f !== id) : [...favorites, id] }),
@@ -320,6 +338,34 @@ export function useStore(): Store {
   const ctx = useContext(Ctx);
   if (!ctx) throw new Error('useStore outside StoreProvider');
   return ctx;
+}
+
+/** Synced communes + stop desks for a wilaya (Packers DZ geography from D1).
+ *  Empty lists in offline/demo mode; `geoLoaded` flips once a fetch completes. */
+export function useWilayaGeo(wilayaCode: number): { communes: CommuneOption[]; desks: DeskOption[]; geoLoaded: boolean } {
+  const store = useStore();
+  const [communes, setCommunes] = useState<CommuneOption[]>([]);
+  const [desks, setDesks] = useState<DeskOption[]>([]);
+  const [geoLoaded, setGeoLoaded] = useState(false);
+  const { apiMode, fetchCommunes, fetchDesks } = store;
+  useEffect(() => {
+    let cancelled = false;
+    if (!wilayaCode || !apiMode) {
+      setCommunes([]);
+      setDesks([]);
+      setGeoLoaded(false);
+      return;
+    }
+    setGeoLoaded(false);
+    Promise.all([fetchCommunes(wilayaCode), fetchDesks(wilayaCode)]).then(([cs, ds]) => {
+      if (cancelled) return;
+      setCommunes(cs);
+      setDesks(ds);
+      setGeoLoaded(true);
+    });
+    return () => { cancelled = true; };
+  }, [wilayaCode, apiMode, fetchCommunes, fetchDesks]);
+  return { communes, desks, geoLoaded };
 }
 
 export function uid(prefix: string): string {
