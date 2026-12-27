@@ -10,6 +10,9 @@
  *  - GET  /get/orders/status           ?api_token=&trackings=&status=all (polling)
  *  - GET  /get/tracking/info           ?tracking= (activity fallback)
  *  - GET  /get/wilayas | /get/communes | /get/desks | /get/fees
+ *         Packers tenant shape: fees grouped by service —
+ *         { livraison: [{wilaya_id, tarif, tarif_stopdesk}, ...],
+ *           pickup, echange, recouvrement, retours, poids }
  *
  * Failures come in several shapes (HTTP 422 Laravel validation bags,
  * HTTP 200 with {success:false,error,message}, plain HTTP errors) — all are
@@ -83,7 +86,7 @@ function isPlainObject(v: unknown): v is AnyRecord {
 }
 
 const ROW_CONTAINER_KEYS = ['data', 'wilayas', 'fees', 'items', 'results', 'tarifs', 'rates'];
-const ROW_MARKER_KEYS = ['wilaya_id', 'code_wilaya', 'wilaya_code', 'wilaya_name', 'tarif', 'livraison', 'commune', 'nom', 'has_stop_desk'];
+const ROW_MARKER_KEYS = ['wilaya_id', 'code_wilaya', 'wilaya_code', 'wilaya_name', 'tarif', 'commune', 'nom', 'has_stop_desk'];
 
 /**
  * Normalize the many Ecotrack list shapes into rows:
@@ -119,6 +122,45 @@ function mapKeyNumber(row: AnyRecord): number | null {
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
+const WILAYA_CODE_KEYS = ['wilaya_id', 'code_wilaya', 'wilaya_code', 'id', 'code'];
+
+/**
+ * Extract fee rows from a /get/fees payload.
+ * Primary: the service-grouped shape returned by the Packers tenant —
+ *   { livraison: [{wilaya_id, tarif, tarif_stopdesk}], pickup, echange,
+ *     recouvrement, retours, poids }
+ * Only the delivery service (`livraison`, fallback `delivery`) carries the
+ * home/stop-desk prices we sync; other services are ignored. A payload that
+ * itself has wilaya-code keys is a single row, not a group. Falls back to
+ * the generic extractRows() shapes (bare/wrapped arrays, id-keyed maps).
+ */
+function extractFeeRows(payload: unknown): AnyRecord[] {
+  const fromServices = (obj: AnyRecord): AnyRecord[] | null => {
+    if (WILAYA_CODE_KEYS.some((k) => k in obj)) return null;
+    for (const key of ['livraison', 'delivery']) {
+      const v = obj[key];
+      if (Array.isArray(v)) {
+        const rows = v.filter(isPlainObject) as AnyRecord[];
+        if (rows.length) return rows;
+      } else if (isPlainObject(v)) {
+        const rows = extractRows(v);
+        if (rows.length) return rows;
+      }
+    }
+    return null;
+  };
+  if (isPlainObject(payload)) {
+    const direct = fromServices(payload);
+    if (direct) return direct;
+    const data = (payload as AnyRecord).data;
+    if (isPlainObject(data)) {
+      const nested = fromServices(data);
+      if (nested) return nested;
+    }
+  }
+  return extractRows(payload);
+}
+
 /** Describe a raw /get/fees payload (top-level keys + a 1-item sample) for diagnostics. */
 function describeFeesPayload(payload: unknown): FeesDebugInfo {
   const truncate = (s: string) => (s.length > 600 ? `${s.slice(0, 600)}…` : s);
@@ -134,7 +176,7 @@ function describeFeesPayload(payload: unknown): FeesDebugInfo {
     let first: unknown;
     if (Array.isArray(data)) first = data[0];
     else if (isPlainObject(data)) first = Object.values(data)[0];
-    else first = extractRows(payload)[0] ?? payload;
+    else first = extractFeeRows(payload)[0] ?? payload;
     return {
       topLevelKeys: Object.keys(obj),
       dataKeys: isPlainObject(data) ? Object.keys(data).slice(0, 12) : undefined,
@@ -282,7 +324,7 @@ export class EcotrackClient {
 
   async getFees(): Promise<CourierRate[]> {
     const { payload } = await this.requestJson('/get/fees', { method: 'GET' });
-    const rows = extractRows(payload);
+    const rows = extractFeeRows(payload);
     this.feesDebugInfo = describeFeesPayload(payload);
     const rates: CourierRate[] = [];
     for (const row of rows) {
