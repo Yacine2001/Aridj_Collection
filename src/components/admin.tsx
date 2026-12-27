@@ -5,7 +5,7 @@ import { tr } from '../i18n';
 import { PALETTE, finalPrice, pad2, paletteOf, wilayaName } from '../data';
 import {
   BagIcon, BoxHomeIcon, BuildingIcon, CashIcon, ChartIcon, CheckIcon, ChevronLeft, ChevronRight,
-  DownloadIcon, GearIcon, GridIcon, LogoutIcon, PackageIcon, PlusIcon, Price, SparkleIcon,
+  DownloadIcon, GearIcon, GridIcon, LogoutIcon, PackageIcon, PlusIcon, Price, SparkleIcon, TruckIcon,
   TrashIcon, XIcon,
 } from './ui';
 
@@ -148,11 +148,25 @@ function ChronoBar({
 }
 
 /* ---------------- Orders table + CSV ---------------- */
-function OrdersTable({ orders, onDeleteRequest, onStatusChange }: { orders: Order[]; onDeleteRequest: (o: Order) => void; onStatusChange?: (o: Order, s: OrderStatus) => void }) {
+function OrdersTable({ orders, onDeleteRequest, onStatusChange, showCourier = false, onDispatch, onPrintLabel, onRefreshStatus }: {
+  orders: Order[];
+  onDeleteRequest: (o: Order) => void;
+  onStatusChange?: (o: Order, s: OrderStatus) => void;
+  showCourier?: boolean;
+  onDispatch?: (o: Order) => Promise<void>;
+  onPrintLabel?: (o: Order) => Promise<void>;
+  onRefreshStatus?: (o: Order) => Promise<void>;
+}) {
   const store = useStore();
   const { lang, setOrderStatus } = store;
   const fmt = (iso: string) =>
     new Intl.DateTimeFormat(lang === 'ar' ? 'ar-DZ' : 'fr-FR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(iso));
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const runCourier = async (kind: string, o: Order, fn?: (o: Order) => Promise<void>) => {
+    if (!fn) return;
+    setBusyKey(`${kind}-${o.id}`);
+    try { await fn(o); } finally { setBusyKey(null); }
+  };
 
   if (!orders.length)
     return (
@@ -199,9 +213,12 @@ function OrdersTable({ orders, onDeleteRequest, onStatusChange }: { orders: Orde
                   </span>{' '}
                   {o.delivery === 'home' ? tr(lang, 'deliveryHomeShort') : tr(lang, 'deliveryDeskShort')}
                 </td>
-                <td style={{ minWidth: 170 }}>
+                <td style={{ minWidth: 190 }}>
                   {o.itemsSummary}
                   <br /><span style={{ color: 'var(--muted)', fontSize: 12 }}>{o.colorLabel} — <span dir="ltr">{o.sizeLabel}</span> ×<span dir="ltr">{o.qty}</span></span>
+                  {showCourier && o.trackingCode && (
+                    <><br /><span className="tracking-chip" dir="ltr">🚚 {o.trackingCode}{o.courierStatus ? ` • ${o.courierStatus}` : ''}</span></>
+                  )}
                 </td>
                 <td style={{ whiteSpace: 'nowrap' }}><Price value={o.total} style={{ fontWeight: 700, color: 'var(--espresso)' }} /></td>
                 <td>
@@ -218,9 +235,26 @@ function OrdersTable({ orders, onDeleteRequest, onStatusChange }: { orders: Orde
                   </select>
                 </td>
                 <td>
-                  <button className="icon-btn danger" aria-label={tr(lang, 'delete')} onClick={() => onDeleteRequest(o)}>
-                    <TrashIcon size={18} />
-                  </button>
+                  <div className="order-actions-col">
+                    {showCourier && o.status === 'confirmed' && !o.trackingCode && (
+                      <button className="btn btn-gold btn-xs" disabled={busyKey !== null} onClick={() => runCourier('dispatch', o, onDispatch)}>
+                        <TruckIcon size={13} /> {busyKey === `dispatch-${o.id}` ? '…' : tr(lang, 'sendToPackers')}
+                      </button>
+                    )}
+                    {showCourier && o.trackingCode && (
+                      <>
+                        <button className="btn btn-light btn-xs" disabled={busyKey !== null} onClick={() => runCourier('label', o, onPrintLabel)}>
+                          {busyKey === `label-${o.id}` ? '…' : tr(lang, 'printLabel')}
+                        </button>
+                        <button className="btn btn-outline btn-xs" disabled={busyKey !== null} onClick={() => runCourier('refresh', o, onRefreshStatus)}>
+                          {busyKey === `refresh-${o.id}` ? '…' : tr(lang, 'refreshStatus')}
+                        </button>
+                      </>
+                    )}
+                    <button className="icon-btn danger" aria-label={tr(lang, 'delete')} onClick={() => onDeleteRequest(o)}>
+                      <TrashIcon size={18} />
+                    </button>
+                  </div>
                 </td>
               </tr>
             ))}
@@ -403,7 +437,118 @@ function ProductForm({ initial, onClose }: { initial: Product; onClose: () => vo
 }
 
 /* ---------------- Main dashboard ---------------- */
-type Tab = 'overview' | 'orders' | 'products' | 'categories' | 'banners';
+type Tab = 'overview' | 'orders' | 'products' | 'categories' | 'courier' | 'banners';
+
+
+function CourierManager() {
+  const store = useStore();
+  const { lang } = store;
+  const [courier, setCourier] = useState<any>(null);
+  const [tokenInput, setTokenInput] = useState('');
+  const [enabled, setEnabled] = useState(false);
+  const [msg, setMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const headers = (): Record<string, string> => {
+    const t = sessionStorage.getItem('aridj-admin-token');
+    return t ? { Authorization: `Bearer ${t}` } : {};
+  };
+  const load = async () => {
+    try {
+      const res = await fetch('/api/admin/courier', { headers: headers() });
+      if (!res.ok) return;
+      const data = await res.json();
+      setCourier(data.courier);
+      setEnabled(!!data.courier?.isActive);
+    } catch { /* keep defaults */ }
+  };
+  useEffect(() => { if (store.apiMode) load(); }, [store.apiMode]);
+
+  const save = async () => {
+    setBusy('save');
+    setMsg(null);
+    const body: any = { isActive: enabled };
+    if (tokenInput.trim()) body.apiKey = tokenInput.trim();
+    try {
+      const res = await fetch('/api/admin/courier', { method: 'PUT', headers: { ...headers(), 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Save failed');
+      setCourier(data.courier);
+      setTokenInput('');
+      setMsg({ kind: 'ok', text: tr(lang, 'tokenSaved') });
+    } catch (e) {
+      setMsg({ kind: 'err', text: e instanceof Error ? e.message : 'Save failed' });
+    } finally { setBusy(null); }
+  };
+
+  const test = async () => {
+    setBusy('test');
+    setMsg(null);
+    try {
+      const res = await fetch('/api/admin/courier/test', { method: 'POST', headers: headers() });
+      const data = await res.json().catch(() => ({}));
+      if (data.ok) setMsg({ kind: 'ok', text: `${tr(lang, 'connectionOk')} — ${data.message || ''}` });
+      else setMsg({ kind: 'err', text: data.message || data.error || 'Test failed' });
+    } catch (e) {
+      setMsg({ kind: 'err', text: e instanceof Error ? e.message : 'Test failed' });
+    } finally { setBusy(null); }
+  };
+
+  const sync = async () => {
+    setBusy('sync');
+    setMsg(null);
+    try {
+      const res = await fetch('/api/admin/courier/sync-rates', { method: 'POST', headers: headers() });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Sync failed');
+      setMsg({ kind: 'ok', text: `${tr(lang, 'ratesSynced')} — ${data.updated || 0} wilayas, ${data.communesCount || 0} communes, ${data.desksCount || 0} desks.` });
+      await store.refreshShippingRates();
+    } catch (e) {
+      setMsg({ kind: 'err', text: e instanceof Error ? e.message : 'Sync failed' });
+    } finally { setBusy(null); }
+  };
+
+  if (!store.apiMode) {
+    return (
+      <div className="admin-card">
+        <h3><TruckIcon size={18} /> {tr(lang, 'courierTitle')}</h3>
+        <div className="courier-note">{tr(lang, 'courierOffline')}</div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="admin-card">
+      <h3><TruckIcon size={18} /> {tr(lang, 'courierTitle')}</h3>
+      <div className="courier-note">
+        {courier ? `🔌 ${tr(lang, 'courierProvider')}: ${tr(lang, 'packersDz')} • ${courier.hasToken ? `✓ • ${courier.maskedToken || ''} (${courier.tokenSource === 'env' ? 'PACKERS_API_TOKEN' : 'D1'})` : '✗'}` : tr(lang, 'courierTitle')}
+        {courier?.tokenSource === 'env' && <> — {tr(lang, 'tokenEnvPrecedence')}</>}
+      </div>
+
+      <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontWeight: 600, marginBottom: 12 }}>
+        <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+        {tr(lang, 'courierEnabled')}
+      </label>
+
+      <label className="field">
+        <span>{tr(lang, 'apiToken')}</span>
+        <input type="password" dir="ltr" placeholder={courier?.maskedToken || '••••'} value={tokenInput}
+          onChange={(e) => setTokenInput(e.target.value)} autoComplete="off" />
+      </label>
+
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+        <button className="btn btn-gold" disabled={busy !== null} onClick={save}>{busy === 'save' ? '…' : tr(lang, 'save')}</button>
+        <button className="btn btn-light" disabled={busy !== null} onClick={test}>{busy === 'test' ? '…' : tr(lang, 'testConnection')}</button>
+      </div>
+
+      <h4 style={{ marginTop: 22, marginBottom: 6 }}>{tr(lang, 'syncRates')}</h4>
+      <p style={{ fontSize: 13, color: 'var(--muted)', lineHeight: 1.6 }}>{tr(lang, 'syncRatesDesc')}</p>
+      <button className="btn btn-espresso" disabled={busy !== null} onClick={sync}>{busy === 'sync' ? '…' : tr(lang, 'syncRates')}</button>
+
+      {msg && <div className={`courier-msg ${msg.kind}`}>{msg.text}</div>}
+    </div>
+  );
+}
 
 export function AdminDashboard({ navigate }: { navigate: (v: View) => void }) {
   const store = useStore();
@@ -417,6 +562,7 @@ export function AdminDashboard({ navigate }: { navigate: (v: View) => void }) {
   const [deleteCategoryTarget, setDeleteCategoryTarget] = useState<Category | null>(null);
   const [resetConfirm, setResetConfirm] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [courierError, setCourierError] = useState<string | null>(null);
 
   const [range, prevRangeDates] = useMemo<[Date, Date][]>(() => {
     let r: [Date, Date];
@@ -476,8 +622,63 @@ export function AdminDashboard({ navigate }: { navigate: (v: View) => void }) {
     { key: 'orders', label: tr(lang, 'ordersTab'), icon: <PackageIcon size={16} /> },
     { key: 'products', label: tr(lang, 'productsTab'), icon: <BagIcon size={16} /> },
     { key: 'categories', label: tr(lang, 'categoriesTab'), icon: <GridIcon size={16} /> },
+    { key: 'courier', label: tr(lang, 'deliveryTab'), icon: <TruckIcon size={16} /> },
     { key: 'banners', label: tr(lang, 'bannersTab'), icon: <SparkleIcon size={16} /> },
   ];
+
+  const courierAuthHeaders = (): Record<string, string> => {
+    const t = sessionStorage.getItem('aridj-admin-token');
+    return t ? { Authorization: `Bearer ${t}` } : {};
+  };
+  const applyApiOrder = (updated: Order) => {
+    setServerCur((c) => (c ? c.map((x) => (x.id === updated.id ? updated : x)) : c));
+    setServerPrev((c) => (c ? c.map((x) => (x.id === updated.id ? updated : x)) : c));
+    store.setOrders(store.orders.map((x) => (x.id === updated.id ? { ...x, ...updated } : x)));
+  };
+  const handleDispatch = async (o: Order) => {
+    setCourierError(null);
+    try {
+      const res = await fetch(`/api/admin/orders/${o.id}/dispatch`, { method: 'POST', headers: courierAuthHeaders() });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Dispatch failed');
+      if (data.order) applyApiOrder(data.order);
+      if (data.warning) setCourierError(data.warning);
+      else store.showToast(`${tr(lang, 'trackingLabel')}: ${data.trackingCode || ''}`);
+    } catch (e) {
+      setCourierError(e instanceof Error ? e.message : 'Dispatch failed');
+    }
+  };
+  const handlePrintLabel = async (o: Order) => {
+    setCourierError(null);
+    try {
+      const res = await fetch(`/api/admin/orders/${o.id}/label`, { headers: courierAuthHeaders() });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || 'Label failed');
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `bordereau-${o.ref}.pdf`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setCourierError(e instanceof Error ? e.message : 'Label failed');
+    }
+  };
+  const handleRefreshStatus = async (o: Order) => {
+    setCourierError(null);
+    try {
+      const res = await fetch(`/api/admin/orders/${o.id}/refresh-status`, { method: 'POST', headers: courierAuthHeaders() });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Refresh failed');
+      if (data.order) applyApiOrder(data.order);
+      store.showToast(`${tr(lang, 'refreshStatus')}: ${data.courierStatus || ''}`);
+    } catch (e) {
+      setCourierError(e instanceof Error ? e.message : 'Refresh failed');
+    }
+  };
 
   const handleExport = async () => {
     if (store.apiMode) {
@@ -547,9 +748,19 @@ export function AdminDashboard({ navigate }: { navigate: (v: View) => void }) {
             </button>
           </div>
           <p style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 10 }}>{tr(lang, 'onlyConfirmedExport')}</p>
+          {courierError && (
+            <div className="courier-error" role="alert">
+              <span>⚠️ {courierError}</span>
+              <button aria-label="×" onClick={() => setCourierError(null)}>×</button>
+            </div>
+          )}
           <OrdersTable
             orders={tab === 'overview' ? curOrders.slice(0, 8) : curOrders}
             onDeleteRequest={setDeleteOrderTarget}
+            showCourier={store.apiMode}
+            onDispatch={handleDispatch}
+            onPrintLabel={handlePrintLabel}
+            onRefreshStatus={handleRefreshStatus}
             onStatusChange={(o, s) => {
               store.setOrderStatus(o.id, s);
               setServerCur((c) => (c ? c.map((x) => (x.id === o.id ? { ...x, status: s } : x)) : c));
@@ -598,6 +809,7 @@ export function AdminDashboard({ navigate }: { navigate: (v: View) => void }) {
       )}
 
       {tab === 'categories' && <CategoriesManager onDeleteRequest={setDeleteCategoryTarget} />}
+      {tab === 'courier' && <CourierManager />}
       {tab === 'banners' && <BannersManager />}
 
       {tab === 'overview' && (

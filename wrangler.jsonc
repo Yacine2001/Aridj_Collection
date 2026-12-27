@@ -25,6 +25,10 @@
     }
   ],
   "vars": {
-    "ENVIRONMENT": "production"
+    "ENVIRONMENT": "production",
+    // Packers DZ (Ecotrack). The API token is a SECRET, never a var:
+    //   wrangler secret put PACKERS_API_TOKEN
+    // (fallback: Admin -> Livraison stores it in D1 courier_settings, masked.)
+    "PACKERS_BASE_URL": "https://packers.ecotrack.dz/api/v1"
   }
 }
