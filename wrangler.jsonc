@@ -14,7 +14,7 @@
       "binding": "DB",
       "database_name": "aridj-collection-db",
       // TODO: replace with your real D1 database_id (wrangler d1 create aridj-collection-db)
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "4655f936-f295-47da-a9b8-819dbb2d5f68",
       "migrations_dir": "migrations"
     }
   ],
