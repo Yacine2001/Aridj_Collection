@@ -78,6 +78,25 @@ export interface ShippingRate {
   stopdeskFeeDzd: number;
 }
 
+/** Synced commune (Packers DZ geography, served by GET /api/communes). */
+export interface CommuneOption {
+  wilayaCode: number;
+  name: string;
+  codePostal: string;
+  hasStopDesk: boolean;
+}
+
+/** Synced stop desk (Packers DZ geography, served by GET /api/desks). */
+export interface DeskOption {
+  wilayaCode: number;
+  name: string;
+  commune: string;
+  address: string;
+  phone: string;
+  mapUrl: string;
+  codePostal: string;
+}
+
 export interface Review {
   id: string;
   productId: string;

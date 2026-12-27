@@ -49,8 +49,29 @@ export interface FeesDebugInfo {
   sample: string;
 }
 
+export interface CourierCommune {
+  wilayaCode: number;
+  name: string;
+  codePostal: string;
+  hasStopDesk: boolean;
+}
+
+export interface CourierDesk {
+  wilayaCode: number;
+  /** Wilaya name reported by the desk payload — used to resolve wilayaCode when missing. */
+  wilayaName: string;
+  name: string;
+  commune: string;
+  address: string;
+  phone: string;
+  mapUrl: string;
+  codePostal: string;
+}
+
 export interface CourierSyncData {
   rates: CourierRate[];
+  communes: CourierCommune[];
+  desks: CourierDesk[];
   /** Wilaya codes where a stop desk is available; null when unknown (keep fees as-is). */
   stopdeskWilayaCodes: Set<number> | null;
   communesCount: number;
@@ -360,18 +381,61 @@ export class EcotrackClient {
     return rates;
   }
 
-  async getCommunes(): Promise<AnyRecord[]> {
+  async getCommunes(): Promise<CourierCommune[]> {
     const { payload } = await this.requestJson('/get/communes', { method: 'GET' });
-    return extractRows(payload);
+    const communes: CourierCommune[] = [];
+    for (const row of extractRows(payload)) {
+      const wilayaCode = firstNumber(row, ['wilaya_id', 'code_wilaya', 'wilaya_code', 'code']);
+      const name = firstString(row, ['nom', 'name', 'commune']);
+      if (!wilayaCode || !name) continue;
+      communes.push({
+        wilayaCode,
+        name,
+        codePostal: firstString(row, ['code_postal', 'codePostal']),
+        hasStopDesk:
+          row.has_stop_desk === 1 || row.has_stop_desk === true || row.has_stop_desk === '1' ||
+          row.has_stopdesk === 1 || row.has_stopdesk === true ||
+          row.stop_desk === 1 || row.stop_desk === true,
+      });
+    }
+    return communes;
   }
 
-  async getDesks(): Promise<AnyRecord[]> {
+  async getDesks(): Promise<CourierDesk[]> {
     const { payload } = await this.requestJson('/get/desks', { method: 'GET' });
     const obj = (payload || {}) as AnyRecord;
-    const desks: AnyRecord[] = [];
-    if (Array.isArray(obj.other_desks)) desks.push(...(obj.other_desks as AnyRecord[]));
-    if (obj.my_desk && typeof obj.my_desk === 'object') desks.push(obj.my_desk as AnyRecord);
-    if (!desks.length) desks.push(...extractRows(payload));
+    const raw: AnyRecord[] = [];
+    if (Array.isArray(obj.other_desks)) raw.push(...(obj.other_desks as AnyRecord[]));
+    if (isPlainObject(obj.my_desk)) raw.push(obj.my_desk as AnyRecord);
+    if (!raw.length) raw.push(...extractRows(payload));
+
+    const desks: CourierDesk[] = [];
+    for (const d of raw) {
+      if (!isPlainObject(d)) continue;
+      const loc = isPlainObject(d.location) ? (d.location as AnyRecord) : {};
+      const wilayaObj = isPlainObject(d.wilaya) ? (d.wilaya as AnyRecord) : null;
+      const name = firstString(d, ['hub_name', 'name', 'nom']) || firstString(loc, ['commune', 'name', 'nom']);
+      const commune = firstString(d, ['commune']) || firstString(loc, ['commune']);
+      if (!name && !commune) continue;
+      const wilayaName =
+        firstString(d, ['wilaya_name']) ||
+        (typeof d.wilaya === 'string' ? String(d.wilaya) : '') ||
+        (wilayaObj ? firstString(wilayaObj, ['wilaya_name', 'name', 'nom']) : '') ||
+        (typeof loc.wilaya === 'string' ? String(loc.wilaya) : '');
+      desks.push({
+        wilayaCode:
+          firstNumber(d, ['code_wilaya', 'wilaya_id', 'wilaya_code', 'code']) ??
+          (wilayaObj ? firstNumber(wilayaObj, ['code_wilaya', 'wilaya_id', 'code']) : null) ??
+          firstNumber(loc, ['code_wilaya', 'wilaya_id', 'code']) ?? 0,
+        wilayaName,
+        name: name || commune,
+        commune,
+        address: firstString(d, ['adresse', 'address']) || firstString(loc, ['adresse', 'address']),
+        phone: firstString(d, ['phone', 'telephone', 'tel']) || firstString(loc, ['phone', 'telephone', 'tel']),
+        mapUrl: firstString(d, ['map', 'map_url', 'maps_url']) || firstString(loc, ['map', 'map_url', 'maps_url']),
+        codePostal: firstString(d, ['code_postal']) || firstString(loc, ['code_postal']),
+      });
+    }
     return desks;
   }
 
@@ -383,40 +447,41 @@ export class EcotrackClient {
       wilayaNameFr: r.wilayaNameFr || wilayaNames.get(r.wilayaCode) || '',
     }));
 
+    let communes: CourierCommune[] = [];
     let stopdeskWilayaCodes: Set<number> | null = null;
-    let communesCount = 0;
     try {
-      const communes = await this.getCommunes();
-      communesCount = communes.length;
-      const eligible = new Set<number>();
-      for (const c of communes) {
-        const hasDesk = c.has_stop_desk === 1 || c.has_stop_desk === true || c.has_stopdesk === 1 || c.stop_desk === 1;
-        const code = firstNumber(c, ['wilaya_id', 'code_wilaya', 'code']);
-        if (hasDesk && code) eligible.add(code);
+      communes = await this.getCommunes();
+      if (communes.length) {
+        const eligible = new Set<number>();
+        for (const c of communes) if (c.hasStopDesk) eligible.add(c.wilayaCode);
+        stopdeskWilayaCodes = eligible;
       }
-      if (communes.length) stopdeskWilayaCodes = eligible;
     } catch { /* communes optional — eligibility unknown */ }
 
-    let desksCount = 0;
+    let desks: CourierDesk[] = [];
     try {
-      const desks = await this.getDesks();
-      desksCount = desks.length;
+      desks = await this.getDesks();
+      // my_desk often reports only the wilaya NAME — resolve its code via /get/wilayas
+      if (desks.some((d) => !d.wilayaCode && d.wilayaName)) {
+        const byName = new Map<string, number>();
+        for (const [code, name] of wilayaNames.entries()) byName.set(name.trim().toLowerCase(), code);
+        for (const d of desks) {
+          if (!d.wilayaCode && d.wilayaName) d.wilayaCode = byName.get(d.wilayaName.trim().toLowerCase()) ?? 0;
+        }
+      }
       if (desks.length) {
         stopdeskWilayaCodes = stopdeskWilayaCodes ?? new Set<number>();
-        for (const d of desks) {
-          const code = firstNumber(d, ['code_wilaya', 'wilaya_id', 'code']);
-          const loc = (d.location || {}) as AnyRecord;
-          const locCode = firstNumber(loc, ['code_wilaya', 'wilaya_id']) ?? code;
-          if (locCode) stopdeskWilayaCodes.add(locCode);
-        }
+        for (const d of desks) if (d.wilayaCode) stopdeskWilayaCodes.add(d.wilayaCode);
       }
     } catch { /* desks optional */ }
 
     return {
       rates,
+      communes,
+      desks,
       stopdeskWilayaCodes,
-      communesCount,
-      desksCount,
+      communesCount: communes.length,
+      desksCount: desks.length,
       ...(rates.length === 0 && this.feesDebugInfo ? { feesDebug: this.feesDebugInfo } : {}),
     };
   }

@@ -564,6 +564,10 @@ a.drawer-link.instagram-link { display: flex; align-items: center; min-height: 4
 .courier-msg.ok { background: #EAF2EC; border-color: #B9D2BF; color: var(--success); }
 .courier-msg.err { background: #F9ECE7; border-color: #E3B7A8; color: #8A3B2C; }
 .courier-note { background: var(--gold-soft); border: 1px dashed var(--gold-2); color: #6E551F; border-radius: 12px; padding: 11px 14px; font-size: 13px; margin-bottom: 16px; }
+.desk-warning {
+  background: #F9ECE7; border: 1px solid #E3B7A8; color: #8A3B2C;
+  border-radius: 12px; padding: 10px 14px; font-size: 13px; line-height: 1.6; margin: -4px 0 14px;
+}
 
 /* ---------- Toast ---------- */
 .toast {

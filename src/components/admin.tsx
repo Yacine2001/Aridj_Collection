@@ -508,7 +508,10 @@ function CourierManager() {
           text: `${data.warning || 'Sync: 0 wilaya'}${dbg.topLevelKeys?.length ? `\nClés JSON: ${dbg.topLevelKeys.join(', ')}` : ''}${dbg.sample ? `\nExemple: ${dbg.sample}` : ''}`,
         });
       } else {
-        setMsg({ kind: 'ok', text: `${tr(lang, 'ratesSynced')} — ${data.updated || 0} wilayas, ${data.communesCount || 0} communes, ${data.desksCount || 0} desks.` });
+        setMsg({
+          kind: data.geoWarning ? 'err' : 'ok',
+          text: `${tr(lang, 'ratesSynced')} — ${data.updated || 0} wilayas, ${data.communesCount || 0} communes, ${data.desksCount || 0} desks.${data.geoWarning ? `\n${data.geoWarning}` : ''}`,
+        });
       }
       await store.refreshShippingRates();
     } catch (e) {

@@ -17,6 +17,7 @@ interface D1Prepared {
 }
 interface D1DatabaseLike {
   prepare(sql: string): D1Prepared;
+  batch(stmts: D1Prepared[]): Promise<unknown>;
 }
 interface R2ObjectLike {
   httpMetadata?: { contentType?: string };
@@ -45,12 +46,15 @@ const CORS = {
   'Access-Control-Allow-Headers': 'Content-Type, Authorization',
 };
 
-function json(data: unknown, status = 200): Response {
+function json(data: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS },
+    headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS, ...extraHeaders },
   });
 }
+
+/** Public geo/rates payloads always come straight from D1 — never cached. */
+const NO_STORE: Record<string, string> = { 'Cache-Control': 'no-store' };
 function fail(message: string, status = 400): Response {
   return json({ error: message }, status);
 }
@@ -478,6 +482,43 @@ export default {
         });
       }
 
+      if ((path === '/api/shipping-rates' || path === '/api/wilayas') && request.method === 'GET') {
+        const rows = await env.DB.prepare('SELECT * FROM shipping_rates WHERE is_active = 1 ORDER BY wilaya_code').all<Row>();
+        const rates = rows.results.map((r) => ({
+          wilayaCode: Number(r.wilaya_code), wilayaNameFr: r.wilaya_name_fr, wilayaNameAr: r.wilaya_name_ar,
+          homeFeeDzd: Number(r.home_fee_dzd), stopdeskFeeDzd: Number(r.stopdesk_fee_dzd),
+        }));
+        return json(path === '/api/wilayas' ? { wilayas: rates } : { rates }, 200, NO_STORE);
+      }
+      if (path === '/api/communes' && request.method === 'GET') {
+        const code = Number(new URL(request.url).searchParams.get('wilaya_code') || '');
+        try {
+          const rows = code > 0
+            ? await env.DB.prepare('SELECT wilaya_code, name, code_postal, has_stopdesk FROM communes WHERE wilaya_code = ? AND is_active = 1 ORDER BY name').bind(code).all<Row>()
+            : await env.DB.prepare('SELECT wilaya_code, name, code_postal, has_stopdesk FROM communes WHERE is_active = 1 ORDER BY wilaya_code, name').all<Row>();
+          return json({
+            communes: rows.results.map((r) => ({
+              wilayaCode: Number(r.wilaya_code), name: r.name, codePostal: r.code_postal || '',
+              hasStopDesk: Number(r.has_stopdesk) === 1,
+            })),
+          }, 200, NO_STORE);
+        } catch { return json({ communes: [] }, 200, NO_STORE); }
+      }
+      if (path === '/api/desks' && request.method === 'GET') {
+        const code = Number(new URL(request.url).searchParams.get('wilaya_code') || '');
+        try {
+          const rows = code > 0
+            ? await env.DB.prepare('SELECT wilaya_code, name, commune, address, phone, map_url, code_postal FROM stop_desks WHERE wilaya_code = ? AND is_active = 1 ORDER BY name').bind(code).all<Row>()
+            : await env.DB.prepare('SELECT wilaya_code, name, commune, address, phone, map_url, code_postal FROM stop_desks WHERE is_active = 1 ORDER BY wilaya_code, name').all<Row>();
+          return json({
+            desks: rows.results.map((r) => ({
+              wilayaCode: Number(r.wilaya_code), name: r.name, commune: r.commune || '', address: r.address || '',
+              phone: r.phone || '', mapUrl: r.map_url || '', codePostal: r.code_postal || '',
+            })),
+          }, 200, NO_STORE);
+        } catch { return json({ desks: [] }, 200, NO_STORE); }
+      }
+
       if (path === '/api/media' || path.startsWith('/api/media/')) {
         const key = decodeURIComponent(path.replace('/api/media/', ''));
         if (!key) return fail('Missing media key', 404);
@@ -796,11 +837,44 @@ export default {
                 homeFee, deskFee,
               ).run();
             }
+            // Persist synced geography (communes + stop desks) so checkout reads D1
+            let geoWarning: string | undefined;
+            let communesSaved = 0;
+            let desksSaved = 0;
+            try {
+              const geoNow = sqlNow();
+              if (data.communes?.length) {
+                // Full replace only when the tenant returned its complete list
+                if (data.communes.length >= 100) await env.DB.prepare('DELETE FROM communes').run();
+                const stmts: D1Prepared[] = data.communes.map((c) => env.DB.prepare(
+                  `INSERT INTO communes (wilaya_code, name, code_postal, has_stopdesk, is_active, updated_at)
+                   VALUES (?, ?, ?, ?, 1, ?)
+                   ON CONFLICT(wilaya_code, name) DO UPDATE SET code_postal=excluded.code_postal, has_stopdesk=excluded.has_stopdesk, is_active=1, updated_at=excluded.updated_at`,
+                ).bind(c.wilayaCode, c.name, c.codePostal || '', c.hasStopDesk ? 1 : 0, geoNow));
+                for (let i = 0; i < stmts.length; i += 200) await env.DB.batch(stmts.slice(i, i + 200));
+                communesSaved = data.communes.length;
+              }
+              if (data.desks?.length) {
+                await env.DB.prepare('DELETE FROM stop_desks').run();
+                const dstmts: D1Prepared[] = data.desks.map((d) => env.DB.prepare(
+                  `INSERT INTO stop_desks (wilaya_code, name, commune, address, phone, map_url, code_postal, is_active, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+                ).bind(d.wilayaCode || 0, d.name, d.commune || '', d.address || '', d.phone || '', d.mapUrl || '', d.codePostal || '', geoNow));
+                for (let i = 0; i < dstmts.length; i += 200) await env.DB.batch(dstmts.slice(i, i + 200));
+                desksSaved = data.desks.length;
+              }
+            } catch (e) {
+              geoWarning = `Communes/bureaux non persistés en D1 : ${e instanceof Error ? e.message : 'erreur inconnue'}`;
+            }
+
             const resp: Record<string, unknown> = {
               ok: true,
               updated: data.rates.length,
               communesCount: data.communesCount,
               desksCount: data.desksCount,
+              communesSaved,
+              desksSaved,
+              ...(geoWarning ? { geoWarning } : {}),
             };
             if (data.rates.length === 0 && data.feesDebug) {
               resp.feesDebug = data.feesDebug;
