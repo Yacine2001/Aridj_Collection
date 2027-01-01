@@ -106,6 +106,9 @@ export const EyeIcon = (p: IconProps) => (<P {...p}><path d="M2.5 12S6 5 12 5s9.
 export const InstagramIcon = (p: IconProps) => (
   <P {...p}><rect x="3.5" y="3.5" width="17" height="17" rx="4.5" /><circle cx="12" cy="12" r="4" /><path d="M17.2 6.8h.01" /></P>
 );
+export const FacebookIcon = (p: IconProps) => (
+  <P {...p}><path d="M13.8 20.5v-6.9h2.3l.4-2.9h-2.7V8.8c0-.8.3-1.3 1.4-1.3h1.4V4.9c-.3 0-1.1-.1-2.1-.1-2.1 0-3.5 1.3-3.5 3.6v2.3H8.7v2.9h2.3v6.9h2.8z" fill="currentColor" stroke="none" /></P>
+);
 export const WhatsAppIcon = (p: IconProps) => (
   <P {...p}>
     <path d="M12 3.6a8.4 8.4 0 0 0-7.3 12.7L3.6 20.5l4.3-1.1A8.4 8.4 0 1 0 12 3.6z" />

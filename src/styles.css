@@ -537,10 +537,10 @@ h1, h2, h3, .serif { font-family: 'Playfair Display', serif; font-weight: 600; c
 @media (min-width: 900px) { .footer-bottom { padding-bottom: 16px; } }
 
 /* Instagram links: always tappable above fixed bars/overlays (>=44px target) */
-.instagram-link { position: relative; z-index: 30; pointer-events: auto; min-height: 44px; }
-a.drawer-link.instagram-link { display: flex; align-items: center; min-height: 48px; }
-.footer a.instagram-link { display: flex; align-items: center; min-height: 44px; }
-.btn.instagram-link { min-height: 44px; }
+.instagram-link, .facebook-link { position: relative; z-index: 30; pointer-events: auto; min-height: 44px; }
+a.drawer-link.instagram-link, a.drawer-link.facebook-link { display: flex; align-items: center; min-height: 48px; }
+.footer a.instagram-link, .footer a.facebook-link { display: flex; align-items: center; min-height: 44px; }
+.btn.instagram-link, .btn.facebook-link { min-height: 44px; }
 .drawer-foot { padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
 @media (max-width: 899px) {
   .footer-bottom { padding-bottom: calc(var(--bottomnav-h) + env(safe-area-inset-bottom) + 18px); }
