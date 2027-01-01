@@ -28,8 +28,8 @@ export const UI: Record<Lang, Record<string, string>> = {
     startShopping: 'Découvrir la boutique', remove: 'Retirer', checkout: 'Finaliser la commande',
     yourCart: 'Votre panier', clearCart: 'Vider le panier',
     heroHeadlineAr: 'حجابات وعبايات نسائية 🌸',
-    trust1t: 'Modèles variés', trust2t: 'Livraison 69 wilayas 🇩🇿', trust3t: 'Vérifier avant paiement', trust4t: 'Échange de taille accepté',
-    trust1s: 'De nouveaux modèles chaque saison', trust2s: 'Partout en Algérie', trust3s: 'Ouvrir et contrôler votre colis', trust4s: 'Pas de retour — échange de taille uniquement',
+    trust1t: 'Paiement à la livraison', trust2t: 'Livraison 69 wilayas 🇩🇿', trust3t: 'Vérifier avant paiement', trust4t: 'Échange de taille accepté',
+    trust1s: 'Payez uniquement à la réception', trust2s: 'Partout en Algérie', trust3s: 'Ouvrir et contrôler votre colis', trust4s: 'Pas de retour — échange de taille uniquement',
     // Admin
     admin: 'Administration', dashboard: 'Aperçu', ordersTab: 'Commandes', productsTab: 'Produits', categoriesTab: 'Catégories', bannersTab: 'Bannières & Textes',
     today: "Aujourd'hui", yesterday: 'Hier', last7: '7 derniers jours', thisMonth: 'Ce mois', custom: 'Personnalisé',
@@ -88,8 +88,8 @@ export const UI: Record<Lang, Record<string, string>> = {
     startShopping: 'اكتشفي المتجر', remove: 'إزالة', checkout: 'إتمام الطلب',
     yourCart: 'سلتك', clearCart: 'إفراغ السلة',
     heroHeadlineAr: 'حجابات وعبايات نسائية 🌸',
-    trust1t: 'موديلات متنوعة', trust2t: 'طلبات وتوصيل إلى 69 ولاية', trust3t: 'يمكن فتح الطلبية وتفقدها قبل الدفع', trust4t: 'يقبل استبدال المقاس ويرفض الإرجاع',
-    trust1s: 'موديلات جديدة كل موسم', trust2s: 'توصيل إلى كل الجزائر', trust3s: 'افتحي وتفقّدي الطلبية أولاً', trust4s: 'استبدال المقاس فقط دون إرجاع',
+    trust1t: 'الدفع عند الاستلام', trust2t: 'طلبات وتوصيل إلى 69 ولاية', trust3t: 'يمكن فتح الطلبية وتفقدها قبل الدفع', trust4t: 'يقبل استبدال المقاس ويرفض الإرجاع',
+    trust1s: 'ادفع فقط عند الاستلام', trust2s: 'توصيل إلى كل الجزائر', trust3s: 'افتحي وتفقّدي الطلبية أولاً', trust4s: 'استبدال المقاس فقط دون إرجاع',
     // Admin
     admin: 'الإدارة', dashboard: 'نظرة عامة', ordersTab: 'الطلبات', productsTab: 'المنتجات', categoriesTab: 'التصنيفات', bannersTab: 'البنرات والنصوص',
     today: 'اليوم', yesterday: 'أمس', last7: 'آخر 7 أيام', thisMonth: 'هذا الشهر', custom: 'مخصص',
