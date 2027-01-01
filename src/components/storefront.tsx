@@ -2,10 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { Product } from '../types';
 import { useStore } from '../store';
 import { tr } from '../i18n';
-import { INSTAGRAM_URL, PALETTE, finalPrice, paletteOf } from '../data';
+import { FACEBOOK_URL, INSTAGRAM_URL, PALETTE, finalPrice, paletteOf } from '../data';
 import {
   BagIcon, CheckIcon, ChevronLeft, ChevronRight, DiscountBadge, ExchangeIcon, EyeIcon,
-  HeartIcon, InstagramIcon, PackageIcon, Price, SparkleIcon, Stars, TruckIcon,
+  FacebookIcon, HeartIcon, InstagramIcon, PackageIcon, Price, SparkleIcon, Stars, TruckIcon,
 } from './ui';
 
 function scrollToSlide(el: HTMLElement | null, idx: number) {
@@ -119,31 +119,6 @@ export function BrandIntro() {
             </div>
           );
         })}
-      </div>
-    </section>
-  );
-}
-
-/* ---------------- Categories ---------------- */
-export function CategoriesSection({ onSelect }: { onSelect: (id: string) => void }) {
-  const { lang, categories } = useStore();
-  return (
-    <section>
-      <div className="section-head">
-        <span className="eyebrow">{tr(lang, 'catalogEyebrow')}</span>
-        <h2>{tr(lang, 'categoriesTitle')}</h2>
-        <span className="script">{tr(lang, 'categoriesScript')}</span>
-      </div>
-      <div className="cat-scroll no-scrollbar">
-        {categories.map((c) => (
-          <button key={c.id} className="cat-card" onClick={() => onSelect(c.id)}>
-            <img src={c.image} alt={lang === 'ar' ? c.nameAr : c.nameFr} loading="lazy" />
-            <span className="cat-card-label">
-              {lang === 'ar' ? c.nameAr : c.nameFr}
-              <small dir="ltr">@aridjcolletionplus</small>
-            </span>
-          </button>
-        ))}
       </div>
     </section>
   );
@@ -299,8 +274,6 @@ export function HomePage({
   return (
     <>
       <HeroSlider onShopNow={shopNow} />
-      <BrandIntro />
-      <CategoriesSection onSelect={shopNow} />
 
       <section id="boutique">
         <div className="section-head">
@@ -363,15 +336,22 @@ export function HomePage({
         )}
       </section>
 
-      {/* Instagram strip */}
+      <BrandIntro />
+
+      {/* Social strip */}
       <section className="insta-strip">
-        <div className="script" style={{ fontSize: 34 }}>{lang === 'ar' ? 'تابعينا على إنستغرام' : 'Suivez-nous sur Instagram'}</div>
+        <div className="script" style={{ fontSize: 34 }}>{lang === 'ar' ? 'تابعينا على التواصل الاجتماعي' : 'Suivez-nous sur les réseaux sociaux'}</div>
         <p style={{ color: 'var(--muted)', margin: '8px 0 16px', fontSize: 14 }}>
           {lang === 'ar' ? 'آخر الموديلات والعروض الحصرية كل يوم 🌸' : 'Nos nouveautés et offres exclusives chaque jour 🌸'}
         </p>
-        <a className="btn btn-gold instagram-link" href={INSTAGRAM_URL} target="_blank" rel="noopener noreferrer">
-          <InstagramIcon size={18} /> <span dir="ltr">@aridjcolletionplus</span>
-        </a>
+        <div style={{ display: 'flex', gap: 12, justifyContent: 'center', flexWrap: 'wrap' }}>
+          <a className="btn btn-gold instagram-link" href={INSTAGRAM_URL} target="_blank" rel="noopener noreferrer">
+            <InstagramIcon size={18} /> <span dir="ltr">@aridjcolletionplus</span>
+          </a>
+          <a className="btn btn-outline facebook-link" href={FACEBOOK_URL} target="_blank" rel="noopener noreferrer">
+            <FacebookIcon size={18} /> <span>Facebook</span>
+          </a>
+        </div>
       </section>
     </>
   );

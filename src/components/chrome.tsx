@@ -2,9 +2,9 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { View } from '../types';
 import { useStore } from '../store';
 import { tr } from '../i18n';
-import { INSTAGRAM_URL, finalPrice } from '../data';
+import { FACEBOOK_URL, INSTAGRAM_URL, finalPrice } from '../data';
 import {
-  BagIcon, CheckIcon, GearIcon, GridIcon, HeartIcon, InstagramIcon, MenuIcon,
+  BagIcon, CheckIcon, FacebookIcon, GearIcon, GridIcon, HeartIcon, InstagramIcon, MenuIcon,
   Price, SearchIcon, SparkleIcon, WhatsAppIcon, XIcon,
 } from './ui';
 
@@ -120,6 +120,9 @@ export function Chrome({ view, navigate, openProduct, onSelectCategory, children
               </button>
               <a className="drawer-link instagram-link" href={INSTAGRAM_URL} target="_blank" rel="noopener noreferrer">
                 <span className="drawer-icon"><InstagramIcon size={21} /></span><span className="grow">Instagram — aridjcolletionplus</span>
+              </a>
+              <a className="drawer-link facebook-link" href={FACEBOOK_URL} target="_blank" rel="noopener noreferrer">
+                <span className="drawer-icon"><FacebookIcon size={21} /></span><span className="grow">Facebook — Aridj Collection</span>
               </a>
               <button className="drawer-link" onClick={() => { setDrawerOpen(false); navigate({ type: 'admin' }); }}>
                 <span className="drawer-icon"><GearIcon size={21} /></span><span className="grow">{tr(lang, 'admin')}</span>
@@ -270,6 +273,9 @@ function Footer({ navigate, onSelectCategory }: { navigate: (v: View) => void; o
           <h4>{lang === 'ar' ? 'تواصلي معنا' : 'Contact'}</h4>
           <a className="instagram-link" href={INSTAGRAM_URL} target="_blank" rel="noopener noreferrer">
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}><InstagramIcon size={16} /> @aridjcolletionplus</span>
+          </a>
+          <a className="facebook-link" href={FACEBOOK_URL} target="_blank" rel="noopener noreferrer">
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}><FacebookIcon size={16} /> Facebook</span>
           </a>
           {settings.whatsapp && (
             <a href={`https://wa.me/${settings.whatsapp.replace(/[^0-9]/g, '')}`} target="_blank" rel="noreferrer">

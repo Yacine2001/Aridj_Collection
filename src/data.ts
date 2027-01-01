@@ -75,6 +75,7 @@ export const WILAYAS: Wilaya[] = [
 
 /** Exact public Instagram URL (used by every Instagram anchor). */
 export const INSTAGRAM_URL = 'https://www.instagram.com/aridjcolletionplus/';
+export const FACEBOOK_URL = 'https://www.facebook.com/profile.php?id=61576228733084#';
 
 export function wilayaName(code: number, lang: 'fr' | 'ar'): string {
   const w = WILAYAS.find((x) => x.code === code);
