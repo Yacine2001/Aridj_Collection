@@ -192,7 +192,7 @@ INSERT OR IGNORE INTO store_settings (key, value_fr, value_ar) VALUES
  ('tagline','Hijabs & Abayas pour Femmes 🌸 — L''élégance que vous choisissez, le confort que vous méritez','أناقة تختاريها وراحة تستحقيها'),
  ('whatsapp','213550123456',''),
  ('instagram','https://www.instagram.com/aridjcolletionplus/',''),
- ('trust','Modèles variés\nLivraison 69 wilayas 🇩🇿\nVérifier avant paiement\nÉchange de taille accepté','موديلات متنوعة\nطلبات وتوصيل إلى 69 ولاية\nيمكن فتح الطلبية وتفقدها قبل الدفع\nيقبل استبدال المقاس ويرفض الإرجاع');
+ ('trust','Paiement à la livraison\nLivraison 69 wilayas 🇩🇿\nVérifier avant paiement\nÉchange de taille accepté','الدفع عند الاستلام\nطلبات وتوصيل إلى 69 ولاية\nيمكن فتح الطلبية وتفقدها قبل الدفع\nيقبل استبدال المقاس ويرفض الإرجاع');
 
 INSERT OR IGNORE INTO shipping_rates (wilaya_code, wilaya_name_fr, wilaya_name_ar, home_fee_dzd, stopdesk_fee_dzd, is_active) VALUES (1,'Adrar','أدرار',1200,1000,1);
 INSERT OR IGNORE INTO shipping_rates (wilaya_code, wilaya_name_fr, wilaya_name_ar, home_fee_dzd, stopdesk_fee_dzd, is_active) VALUES (2,'Chlef','الشلف',600,400,1);

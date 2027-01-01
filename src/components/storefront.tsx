@@ -1,10 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { Product } from '../types';
 import { useStore } from '../store';
 import { tr } from '../i18n';
-import { FACEBOOK_URL, INSTAGRAM_URL, PALETTE, finalPrice, paletteOf } from '../data';
+import { FACEBOOK_URL, INSTAGRAM_URL, finalPrice } from '../data';
 import {
-  BagIcon, CheckIcon, ChevronLeft, ChevronRight, DiscountBadge, ExchangeIcon, EyeIcon,
+  BagIcon, CashIcon, CheckIcon, ChevronLeft, ChevronRight, DiscountBadge, ExchangeIcon, EyeIcon,
   FacebookIcon, HeartIcon, InstagramIcon, PackageIcon, Price, SparkleIcon, Stars, TruckIcon,
 } from './ui';
 
@@ -93,7 +93,7 @@ export function HeroSlider({ onShopNow }: { onShopNow: (categoryId: string) => v
 /* ---------------- Brand intro + trust badges ---------------- */
 export function BrandIntro() {
   const { lang, settings } = useStore();
-  const trustIcons = [SparkleIcon, TruckIcon, PackageIcon, ExchangeIcon];
+  const trustIcons = [CashIcon, TruckIcon, PackageIcon, ExchangeIcon];
   const defaultsFr = [tr('fr', 'trust1t'), tr('fr', 'trust2t'), tr('fr', 'trust3t'), tr('fr', 'trust4t')];
   const defaultsAr = [tr('ar', 'trust1t'), tr('ar', 'trust2t'), tr('ar', 'trust3t'), tr('ar', 'trust4t')];
   const titles = lang === 'ar' ? (settings.trustAr?.length ? settings.trustAr : defaultsAr) : (settings.trustFr?.length ? settings.trustFr : defaultsFr);
@@ -257,19 +257,13 @@ export function HomePage({
   onOpenProduct: (id: string, colorId?: string) => void;
 }) {
   const { lang, products, categories } = useStore();
-  const [activeColor, setActiveColor] = useState<string | null>(null);
 
   const shopNow = (categoryId: string) => {
     onCategoryChange(categoryId);
     document.getElementById('boutique')?.scrollIntoView({ behavior: 'smooth' });
   };
 
-  const colorFilteredBase = selectedCategory === 'all' ? products : products.filter((p) => p.categoryId === selectedCategory);
-  const presentColorKeys = useMemo(
-    () => PALETTE.filter((pal) => colorFilteredBase.some((p) => p.colors.some((c) => c.colorKey === pal.key))).map((p) => p.key),
-    [colorFilteredBase],
-  );
-  const visible = activeColor ? colorFilteredBase.filter((p) => p.colors.some((c) => c.colorKey === activeColor)) : colorFilteredBase;
+  const visible = selectedCategory === 'all' ? products : products.filter((p) => p.categoryId === selectedCategory);
 
   return (
     <>
@@ -297,25 +291,8 @@ export function HomePage({
               </button>
             ))}
           </div>
-          <div className="filter-row no-scrollbar" role="group" aria-label={tr(lang, 'filterColor')}>
-            <span className="filter-label">{tr(lang, 'filterColor')}</span>
-            {presentColorKeys.map((key) => {
-              const pal = paletteOf(key);
-              return (
-                <button
-                  key={key}
-                  className={`color-chip ${activeColor === key ? 'active' : ''}`}
-                  onClick={() => setActiveColor(activeColor === key ? null : key)}
-                >
-                  <span className="swatch-dot" style={{ background: pal.hex }} />
-                  {lang === 'ar' ? pal.ar : pal.fr}
-                </button>
-              );
-            })}
-          </div>
           <p style={{ fontSize: 12.5, color: 'var(--muted)', paddingInlineStart: 4 }}>
             <span dir="ltr">{visible.length}</span> {lang === 'ar' ? 'منتج' : 'produit(s)'}
-            {activeColor && <> — {lang === 'ar' ? paletteOf(activeColor).ar : paletteOf(activeColor).fr}</>}
           </p>
         </div>
 
@@ -323,14 +300,14 @@ export function HomePage({
           <div className="empty-state">
             <div className="empty-icon"><BagIcon size={48} /></div>
             <p style={{ fontWeight: 600, color: 'var(--espresso)', marginBottom: 6 }}>{tr(lang, 'noResults')}</p>
-            <button className="btn btn-outline btn-sm" onClick={() => { setActiveColor(null); onCategoryChange('all'); }}>
+            <button className="btn btn-outline btn-sm" onClick={() => onCategoryChange('all')}>
               {tr(lang, 'all')}
             </button>
           </div>
         ) : (
           <div className="product-grid">
             {visible.map((p, i) => (
-              <ProductCard key={`${p.id}-${activeColor ?? 'all'}`} product={p} activeColorKey={activeColor} onOpen={onOpenProduct} index={i} />
+              <ProductCard key={p.id} product={p} onOpen={onOpenProduct} index={i} />
             ))}
           </div>
         )}

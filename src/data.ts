@@ -251,6 +251,8 @@ export const SEED_SETTINGS: Settings = {
   taglineAr: 'أناقة تختاريها وراحة تستحقيها',
   whatsapp: '213550123456',
   instagram: INSTAGRAM_URL,
+  trustFr: ['Paiement à la livraison', 'Livraison 69 wilayas 🇩🇿', 'Vérifier avant paiement', 'Échange de taille accepté'],
+  trustAr: ['الدفع عند الاستلام', 'طلبات وتوصيل إلى 69 ولاية', 'يمكن فتح الطلبية وتفقدها قبل الدفع', 'يقبل استبدال المقاس ويرفض الإرجاع'],
 };
 
 function daysAgo(n: number, hour = 11, minute = 30): string {
